@@ -1,6 +1,8 @@
 // Fully-associative Sv39 TLB (4K / 2M / 1G pages). Combinational lookup,
 // random replacement, global flush (sfence.vma flushes everything).
-module kz_tlb #(
+module kz_tlb
+  import kz_pkg::*;
+#(
   parameter int ENTRIES = 8
 ) (
   input  logic        clk,
@@ -11,12 +13,9 @@ module kz_tlb #(
   output logic        l_hit,
   output logic [43:0] l_ppn,      // already merged with vpn for superpages
   output logic [7:0]  l_perm,     // {D,A,G,U,X,W,R,V}
-  // fill
+  // fill (from the page-table walker; caller qualifies f_valid)
   input  logic        f_valid,
-  input  logic [26:0] f_vpn,
-  input  logic [43:0] f_ppn,
-  input  logic [1:0]  f_level,    // 0: 4K, 1: 2M, 2: 1G
-  input  logic [7:0]  f_perm
+  input  ptw_rsp_t    f
 );
   logic              v     [ENTRIES];
   logic [26:0]       vpn   [ENTRIES];
@@ -63,11 +62,11 @@ module kz_tlb #(
         for (int i = 0; i < ENTRIES; i++) begin
           if (!done && !v[i]) begin
             done = 1'b1;
-            v[i] <= 1'b1; vpn[i] <= f_vpn; ppn[i] <= f_ppn; lvl[i] <= f_level; perm[i] <= f_perm;
+            v[i] <= 1'b1; vpn[i] <= f.vpn; ppn[i] <= f.ppn; lvl[i] <= f.level; perm[i] <= f.perm;
           end
         end
         if (!done) begin
-          v[repl] <= 1'b1; vpn[repl] <= f_vpn; ppn[repl] <= f_ppn; lvl[repl] <= f_level; perm[repl] <= f_perm;
+          v[repl] <= 1'b1; vpn[repl] <= f.vpn; ppn[repl] <= f.ppn; lvl[repl] <= f.level; perm[repl] <= f.perm;
           repl <= repl + 1'b1;
         end
       end

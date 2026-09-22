@@ -10,19 +10,10 @@ module kz_ptw
   input  logic        flush,
   input  logic [43:0] satp_ppn,
   // requesters (level sensitive, held until response)
-  input  logic        i_req,
-  input  logic [26:0] i_vpn,
-  input  logic        d_req,
-  input  logic [26:0] d_vpn,
+  input  ptw_req_t    i_req,
+  input  ptw_req_t    d_req,
   // response (one cycle)
-  output logic        rsp_valid,
-  output logic        rsp_is_d,
-  output logic        rsp_pf,        // page fault
-  output logic        rsp_af,        // access fault
-  output logic [26:0] rsp_vpn,
-  output logic [43:0] rsp_ppn,
-  output logic [1:0]  rsp_level,
-  output logic [7:0]  rsp_perm,
+  output ptw_rsp_t    rsp,
   // memory (via D-cache)
   output logic        m_req,
   output logic [63:0] m_addr,
@@ -42,14 +33,14 @@ module kz_ptw
   assign m_req  = (st == S_REQ);
   assign m_addr = addr;
 
-  assign rsp_valid = (st == S_RESP) && !flush;
-  assign rsp_is_d  = is_d;
-  assign rsp_pf    = pf;
-  assign rsp_af    = af;
-  assign rsp_vpn   = vpn;
-  assign rsp_ppn   = pte[53:10];
-  assign rsp_level = lvl;
-  assign rsp_perm  = pte[7:0];
+  assign rsp.valid = (st == S_RESP) && !flush;
+  assign rsp.is_d  = is_d;
+  assign rsp.pf    = pf;
+  assign rsp.af    = af;
+  assign rsp.vpn   = vpn;
+  assign rsp.ppn   = pte[53:10];
+  assign rsp.level = lvl;
+  assign rsp.perm  = pte[7:0];
 
   function automatic logic [8:0] vpn_part(input logic [26:0] v, input logic [1:0] l);
     case (l) 2'd2: return v[26:18]; 2'd1: return v[17:9]; default: return v[8:0]; endcase
@@ -61,11 +52,11 @@ module kz_ptw
     end else begin
       unique case (st)
         S_IDLE: begin
-          if (!flush && (d_req || i_req)) begin
-            is_d <= d_req;
-            vpn  <= d_req ? d_vpn : i_vpn;
+          if (!flush && (d_req.valid || i_req.valid)) begin
+            is_d <= d_req.valid;
+            vpn  <= d_req.valid ? d_req.vpn : i_req.vpn;
             lvl  <= 2'd2;
-            addr <= {8'd0, satp_ppn, 12'd0} + {52'd0, vpn_part(d_req ? d_vpn : i_vpn, 2'd2), 3'b000};
+            addr <= {8'd0, satp_ppn, 12'd0} + {52'd0, vpn_part(d_req.valid ? d_req.vpn : i_req.vpn, 2'd2), 3'b000};
             pf <= 1'b0; af <= 1'b0;
             st <= S_REQ;
           end

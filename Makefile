@@ -1,6 +1,8 @@
 # Kuzgun build: Verilator simulation model + tests
 VERILATOR ?= verilator
 BUILD     ?= build
+# Core configuration preset: 1W, 2W (default) or 4W (see rtl/kz_pkg.sv)
+CFG       ?= 2W
 FPU       := third_party/cvfpu
 
 FPU_SRCS := \
@@ -28,7 +30,7 @@ FPU_SRCS := \
   $(FPU)/src/fpnew_top.sv
 
 RTL_SRCS := \
-  rtl/kz_pkg.sv rtl/kz_rvc_expand.sv rtl/kz_decoder.sv rtl/kz_tage_sc_l.sv \
+  rtl/kz_pkg.sv rtl/kz_rvc_expand.sv rtl/kz_decoder.sv rtl/kz_tage_sc_l.sv rtl/kz_ittage.sv \
   rtl/kz_tlb.sv rtl/kz_ptw.sv rtl/kz_dcache.sv rtl/kz_frontend.sv rtl/kz_decode.sv \
   rtl/kz_rename.sv rtl/kz_iq.sv rtl/kz_rob.sv rtl/kz_exu.sv rtl/kz_lsu.sv rtl/kz_csr.sv \
   rtl/kz_fpu.sv rtl/kz_core.sv rtl/kz_soc.sv
@@ -37,11 +39,11 @@ VFLAGS := --cc --exe --build -j 2 --top-module kz_soc -O3 --x-assign fast --x-in
   -Wno-fatal -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME \
   -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-LATCH -Wno-MULTIDRIVEN \
   -Wno-TIMESCALEMOD -Wno-SELRANGE -Wno-ALWCOMBORDER -Wno-BLKANDNBLK -Wno-UNSIGNED -Wno-CMPCONST \
-  +incdir+$(FPU)/common_cells/include -DKZ_TRACE \
-  -CFLAGS "-O2 -march=native" --Mdir $(BUILD)/obj
+  +incdir+$(FPU)/common_cells/include -DKZ_TRACE -DKZ_CFG_$(CFG) \
+  -CFLAGS "-O2 -march=native" --Mdir $(BUILD)/obj_$(CFG)
 
-SIM := $(BUILD)/obj/Vkz_soc
-DBG := $(BUILD)/dbg/Vkz_soc
+SIM := $(BUILD)/obj_$(CFG)/Vkz_soc
+DBG := $(BUILD)/dbg_$(CFG)/Vkz_soc
 
 .PHONY: sim clean
 sim: $(SIM)
@@ -54,4 +56,11 @@ clean:
 
 dbg: $(DBG)
 $(DBG): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
-	$(VERILATOR) $(subst $(BUILD)/obj,$(BUILD)/dbg,$(VFLAGS)) -DKZ_DEBUG $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
+	$(VERILATOR) $(subst $(BUILD)/obj_,$(BUILD)/dbg_,$(VFLAGS)) -DKZ_DEBUG $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
+
+# Standalone predictor harness (RTL TAGE-SC-L on a branch trace)
+BP := $(BUILD)/bp/Vkz_tage_sc_l
+bp: $(BP)
+$(BP): rtl/kz_tage_sc_l.sv tb/tb_bp.cpp
+	$(VERILATOR) --cc --exe --build -j 2 --top-module kz_tage_sc_l -O3 -Wno-fatal -Wno-WIDTH \
+	  -CFLAGS "-O2" --Mdir $(BUILD)/bp rtl/kz_tage_sc_l.sv $(CURDIR)/tb/tb_bp.cpp -o Vkz_tage_sc_l

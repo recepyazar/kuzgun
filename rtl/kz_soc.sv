@@ -25,30 +25,27 @@ module kz_soc
   import "DPI-C" function void    kz_mem_write(input longint addr, input longint data, input byte mask);
   import "DPI-C" function void    kz_uart_putc(input byte c);
 
-  logic         ic_req, ic_gnt, ic_rvalid;
-  logic [55:0]  ic_addr;
-  logic [511:0] ic_rdata;
-  logic         dc_req, dc_we, dc_gnt, dc_rvalid;
-  logic [55:0]  dc_addr;
-  logic [511:0] dc_wdata, dc_rdata;
-  logic         io_req, io_we, io_gnt, io_rvalid;
-  logic [55:0]  io_addr;
-  logic [63:0]  io_wdata, io_rdata;
-  logic [7:0]   io_mask;
+  line_req_t    ic_req, dc_req;
+  line_rsp_t    ic_rsp, dc_rsp;
+  io_req_t      io_req;
+  io_rsp_t      io_rsp;
   logic         mtip, msip;
   logic [63:0]  mtime, mtimecmp;
-  logic [1:0]   dbg_commit;
+  perf_t        perf;
 
   kz_core u_core (
     .clk, .rst_n,
-    .ic_req, .ic_addr, .ic_gnt, .ic_rvalid, .ic_rdata,
-    .dc_req, .dc_we, .dc_addr, .dc_wdata, .dc_gnt, .dc_rvalid, .dc_rdata,
-    .io_req, .io_we, .io_addr, .io_wdata, .io_mask, .io_gnt, .io_rvalid, .io_rdata,
+    .ic_req, .ic_rsp, .dc_req, .dc_rsp, .io_req, .io_rsp,
     .mtip, .msip, .meip(1'b0), .seip(1'b0), .mtime,
-    .dbg_st_valid, .dbg_st_addr, .dbg_st_data, .dbg_commit,
-    .perf_cycles, .perf_instret, .perf_cond_br, .perf_cond_misp, .perf_jalr, .perf_jalr_misp,
-    .perf_dec_redirect
+    .dbg_st_valid, .dbg_st_addr, .dbg_st_data, .perf
   );
+  assign perf_cycles       = perf.cycles;
+  assign perf_instret      = perf.instret;
+  assign perf_cond_br      = perf.cond_br;
+  assign perf_cond_misp    = perf.cond_misp;
+  assign perf_jalr         = perf.jalr;
+  assign perf_jalr_misp    = perf.jalr_misp;
+  assign perf_dec_redirect = perf.dec_redirect;
 
   // ------------------------------------------------------------------ DRAM
   typedef enum logic [1:0] { M_IDLE, M_BUSY, M_RESP } mst_e;
@@ -59,14 +56,12 @@ module kz_soc
   logic [7:0]  m_cnt;
   logic        rr;
 
-  logic pick_d;
-  assign pick_d = dc_req && (!ic_req || rr);
-  assign ic_gnt = (mst == M_IDLE) && ic_req && !pick_d;
-  assign dc_gnt = (mst == M_IDLE) && dc_req && pick_d;
-  assign ic_rvalid = (mst == M_RESP) && !m_is_d;
-  assign dc_rvalid = (mst == M_RESP) &&  m_is_d;
-  assign ic_rdata  = m_rdata;
-  assign dc_rdata  = m_rdata;
+  logic pick_d, ic_gnt, dc_gnt;
+  assign pick_d = dc_req.valid && (!ic_req.valid || rr);
+  assign ic_gnt = (mst == M_IDLE) && ic_req.valid && !pick_d;
+  assign dc_gnt = (mst == M_IDLE) && dc_req.valid && pick_d;
+  assign ic_rsp = '{gnt: ic_gnt, rvalid: (mst == M_RESP) && !m_is_d, rdata: m_rdata};
+  assign dc_rsp = '{gnt: dc_gnt, rvalid: (mst == M_RESP) &&  m_is_d, rdata: m_rdata};
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -75,9 +70,9 @@ module kz_soc
       unique case (mst)
         M_IDLE: if (ic_gnt || dc_gnt) begin
           m_is_d  <= dc_gnt;
-          m_we    <= dc_gnt && dc_we;
-          m_addr  <= dc_gnt ? dc_addr : ic_addr;
-          m_wdata <= dc_wdata;
+          m_we    <= dc_gnt && dc_req.we;
+          m_addr  <= dc_gnt ? dc_req.addr : ic_req.addr;
+          m_wdata <= dc_req.wdata;
           m_cnt   <= 8'(MEM_LAT);
           rr      <= !dc_gnt;
           mst     <= M_BUSY;
@@ -103,9 +98,9 @@ module kz_soc
   logic [15:0] rtc_div;
   logic        io_pend;
   logic [63:0] io_rd;
-  assign io_gnt    = io_req && !io_pend;
-  assign io_rvalid = io_pend;
-  assign io_rdata  = io_rd;
+  logic io_gnt;
+  assign io_gnt = io_req.valid && !io_pend;
+  assign io_rsp = '{gnt: io_gnt, rvalid: io_pend, rdata: io_rd};
   assign mtip = (mtime >= mtimecmp);
 
   always_ff @(posedge clk or negedge rst_n) begin
@@ -118,24 +113,24 @@ module kz_soc
       if (io_gnt) begin
         logic [63:0] a, wd, rdv;
         logic [63:0] bm;
-        a  = {8'd0, io_addr};
-        for (int b = 0; b < 8; b++) bm[b*8 +: 8] = {8{io_mask[b]}};
-        wd = io_wdata;
+        a  = {8'd0, io_req.addr};
+        for (int b = 0; b < 8; b++) bm[b*8 +: 8] = {8{io_req.mask[b]}};
+        wd = io_req.wdata;
         rdv = '0;
         if (a >= CLINT_BASE && a < CLINT_BASE + CLINT_SIZE) begin
           unique case ({a[15:3], 3'b000})
-            16'h0000: begin rdv = {63'd0, msip}; if (io_we && io_mask[0]) msip <= wd[0]; end
-            16'h4000: begin rdv = mtimecmp; if (io_we) mtimecmp <= (mtimecmp & ~bm) | (wd & bm); end
-            16'hBFF8: begin rdv = mtime; if (io_we) mtime <= (mtime & ~bm) | (wd & bm); end
+            16'h0000: begin rdv = {63'd0, msip}; if (io_req.we && io_req.mask[0]) msip <= wd[0]; end
+            16'h4000: begin rdv = mtimecmp; if (io_req.we) mtimecmp <= (mtimecmp & ~bm) | (wd & bm); end
+            16'hBFF8: begin rdv = mtime; if (io_req.we) mtime <= (mtime & ~bm) | (wd & bm); end
             default: ;
           endcase
         end else if (a >= UART_BASE && a < UART_BASE + UART_SIZE) begin
           // byte registers, reg i at offset i
           for (int b = 0; b < 8; b++) begin
-            if (io_mask[b]) begin
+            if (io_req.mask[b]) begin
               logic [2:0] r;
               r = 3'(a[2:0] + b);
-              if (io_we && r == 3'd0) kz_uart_putc(wd[b*8 +: 8]);
+              if (io_req.we && r == 3'd0) kz_uart_putc(wd[b*8 +: 8]);
               if (r == 3'd5) rdv[b*8 +: 8] = 8'h60;    // LSR: THR empty, TX idle
             end
           end

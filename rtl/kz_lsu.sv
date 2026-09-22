@@ -16,9 +16,9 @@ module kz_lsu
   input  logic               flush,
   input  logic [ROB_W-1:0]   rob_head,
   // dispatch
-  input  logic [1:0]         enq_valid,
-  input  uop_t               enq_uop [2],
-  input  logic [2:0]         enq_rdy [2],
+  input  logic               enq_valid [DEC_W],
+  input  uop_t               enq_uop   [DEC_W],
+  input  logic [2:0]         enq_rdy   [DEC_W],
   output logic [MEMQ_W:0]    memq_free,
   // wakeup
   input  logic [NUM_WAKE-1:0] wk_valid,
@@ -29,49 +29,27 @@ module kz_lsu
   input  logic [63:0]        r_rs1,
   input  logic [63:0]        r_rs2,
   // CSR state
-  input  logic [1:0]         priv,
-  input  logic               sv39,
-  input  logic               mprv,
-  input  logic [1:0]         mpp,
-  input  logic               sum,
-  input  logic               mxr,
+  input  csr_state_t         csr,
   input  logic               tlb_flush,
   // PTW
-  output logic               ptw_req,
-  output logic [26:0]        ptw_vpn,
-  input  logic               ptw_rsp_valid,
-  input  logic               ptw_rsp_is_d,
-  input  logic               ptw_rsp_pf,
-  input  logic               ptw_rsp_af,
-  input  logic [26:0]        ptw_rsp_vpn,
-  input  logic [43:0]        ptw_rsp_ppn,
-  input  logic [1:0]         ptw_rsp_level,
-  input  logic [7:0]         ptw_rsp_perm,
+  output ptw_req_t           ptw_req,
+  input  ptw_rsp_t           ptw_rsp,
   // D-cache
   output logic               dc_ld_req,
   output logic [55:0]        dc_ld_addr,
   input  logic               dc_ld_hit,
   input  logic [63:0]        dc_ld_data,
-  output logic               dc_st_req,
-  output logic [55:0]        dc_st_addr,
-  output logic [63:0]        dc_st_data,
-  output logic [7:0]         dc_st_mask,
+  output dc_st_req_t         dc_st,
   input  logic               dc_st_done,
   // IO bus
-  output logic               io_req,
-  output logic               io_we,
-  output logic [55:0]        io_addr,
-  output logic [63:0]        io_wdata,
-  output logic [7:0]         io_mask,
-  input  logic               io_gnt,
-  input  logic               io_rvalid,
-  input  logic [63:0]        io_rdata,
+  output io_req_t            io_req,
+  input  io_rsp_t            io_rsp,
   // results
   output wb_t                wb,
   output cmpl_t              cmpl_a,
   output cmpl_t              cmpl_m,
   // commit
-  input  logic [1:0]         st_commit,       // number of stores committed this cycle
+  input  logic [COMMIT_CW-1:0] st_commit,     // number of stores committed this cycle
   input  logic               clear_resv,      // trap / xRET
   output logic               stq_empty,
   output logic               head_locked,     // un-interruptible op in flight
@@ -146,8 +124,8 @@ module kz_lsu
   logic [63:0] a_sdata;
 
   assign va = a_rs1 + au.imm;
-  assign eff_priv = (priv == PRIV_M && mprv) ? mpp : priv;
-  assign xlat = sv39 && (eff_priv != PRIV_M);
+  assign eff_priv = (csr.priv == PRIV_M && csr.mprv) ? csr.mpp : csr.priv;
+  assign xlat = csr.sv39 && (eff_priv != PRIV_M);
   assign is_ld = (au.op == MEM_LOAD) || (au.op == MEM_LR);
   assign is_st = !is_ld;          // store, SC, AMO
   assign is_amo_like = (au.op == MEM_LR) || (au.op == MEM_SC) || (au.op == MEM_AMO);
@@ -155,8 +133,7 @@ module kz_lsu
   kz_tlb #(.ENTRIES(16)) u_dtlb (
     .clk, .rst_n, .flush(tlb_flush),
     .l_vpn(va[38:12]), .l_hit(tlb_hit), .l_ppn(tlb_ppn), .l_perm(tlb_perm),
-    .f_valid(ptw_rsp_valid && ptw_rsp_is_d && !ptw_rsp_pf && !ptw_rsp_af),
-    .f_vpn(ptw_rsp_vpn), .f_ppn(ptw_rsp_ppn), .f_level(ptw_rsp_level), .f_perm(ptw_rsp_perm)
+    .f_valid(ptw_rsp.valid && ptw_rsp.is_d && !ptw_rsp.pf && !ptw_rsp.af), .f(ptw_rsp)
   );
 
   always_comb begin
@@ -179,11 +156,11 @@ module kz_lsu
       end else begin
         // perm = {D,A,G,U,X,W,R,V}
         if (!tlb_perm[6]) a_pf = 1'b1;
-        if (is_ld && !(tlb_perm[1] || (mxr && tlb_perm[3]))) a_pf = 1'b1;
+        if (is_ld && !(tlb_perm[1] || (csr.mxr && tlb_perm[3]))) a_pf = 1'b1;
         if (is_st && !(tlb_perm[2] && tlb_perm[7])) a_pf = 1'b1;
         if (au.op == MEM_AMO && !tlb_perm[1]) a_pf = 1'b1;
         if (eff_priv == PRIV_U && !tlb_perm[4]) a_pf = 1'b1;
-        if (eff_priv == PRIV_S && tlb_perm[4] && !sum) a_pf = 1'b1;
+        if (eff_priv == PRIV_S && tlb_perm[4] && !csr.sum) a_pf = 1'b1;
       end
     end
     a_io = is_io({8'd0, a_pa});
@@ -229,8 +206,8 @@ module kz_lsu
   end
   assign a_go = av && !a_stall;
 
-  assign ptw_req = av && a_need_ptw && !flush;
-  assign ptw_vpn = va[38:12];
+  assign ptw_req.valid = av && a_need_ptw && !flush;
+  assign ptw_req.vpn   = va[38:12];
 
   // ------------------------------------------------------------------ M stage (comb)
   logic [63:0] fwd_data;
@@ -269,7 +246,7 @@ module kz_lsu
   always_comb begin
     for (int b = 0; b < 8; b++)
       m_raw[b*8 +: 8] = fwd_mask[b] ? fwd_data[b*8 +: 8] : dc_ld_data[b*8 +: 8];
-    if (m_io) m_raw = io_rdata;
+    if (m_io) m_raw = io_rsp.rdata;
   end
 
   function automatic logic [63:0] fmt_load(input logic [63:0] dw, input logic [2:0] off,
@@ -317,32 +294,33 @@ module kz_lsu
   assign drain_v = (s_ccnt != 0);
 
   always_comb begin
-    dc_st_req = 1'b0; dc_st_addr = '0; dc_st_data = '0; dc_st_mask = '0;
+    dc_st = '0;
     if (m_wr) begin
-      dc_st_req  = 1'b1;
-      dc_st_addr = {m_pa[55:3], 3'b000};
-      dc_st_data = ((mu.op == MEM_AMO) ? amo_new : m_wdata) << {m_pa[2:0], 3'b000};
-      dc_st_mask = m_bmask;
+      dc_st.valid = 1'b1;
+      dc_st.addr  = {m_pa[55:3], 3'b000};
+      dc_st.data  = ((mu.op == MEM_AMO) ? amo_new : m_wdata) << {m_pa[2:0], 3'b000};
+      dc_st.mask  = m_bmask;
     end else if (drain_v && !s_io[dh]) begin
-      dc_st_req  = 1'b1;
-      dc_st_addr = {s_addr[dh], 3'b000};
-      dc_st_data = s_data[dh];
-      dc_st_mask = s_mask[dh];
+      dc_st.valid = 1'b1;
+      dc_st.addr  = {s_addr[dh], 3'b000};
+      dc_st.data  = s_data[dh];
+      dc_st.mask  = s_mask[dh];
     end
   end
 
   // IO bus
   always_comb begin
-    io_req = 1'b0; io_we = 1'b0; io_addr = '0; io_wdata = '0; io_mask = '0;
+    io_req = '0;
     if (mv && m_io && !m_io_sent) begin
-      io_req = 1'b1; io_we = 1'b0; io_addr = {m_pa[55:3], 3'b000}; io_mask = m_bmask;
+      io_req.valid = 1'b1; io_req.we = 1'b0; io_req.addr = {m_pa[55:3], 3'b000}; io_req.mask = m_bmask;
     end else if (!(mv && m_io) && drain_v && s_io[dh]) begin
-      io_req = 1'b1; io_we = 1'b1; io_addr = {s_addr[dh], 3'b000}; io_wdata = s_data[dh]; io_mask = s_mask[dh];
+      io_req.valid = 1'b1; io_req.we = 1'b1; io_req.addr = {s_addr[dh], 3'b000};
+      io_req.wdata = s_data[dh]; io_req.mask = s_mask[dh];
     end
   end
   logic io_st_done;
   logic io_st_wait;
-  assign io_st_done = io_st_wait && io_rvalid;
+  assign io_st_done = io_st_wait && io_rsp.rvalid;
 
   // M completion
   always_comb begin
@@ -351,7 +329,7 @@ module kz_lsu
     if (mv) begin
       unique case (mu.op)
         MEM_LOAD, MEM_LR: begin
-          if (m_io) m_done = m_io_sent && io_rvalid && !io_st_wait;
+          if (m_io) m_done = m_io_sent && io_rsp.rvalid && !io_st_wait;
           else      m_done = dc_ld_hit || (&(fwd_mask | ~m_bmask));
           m_res = fmt_load(m_raw, m_pa[2:0], mu.msize, mu.munsigned, mu.rd_fp);
         end
@@ -414,11 +392,8 @@ module kz_lsu
       $display("%0t LSU ST  pc=%h va=%h pa=%h data=%h mask=%b rob=%0d", $time, au.pc, va, a_pa, a_sdata, a_mask, au.rob_idx);
     if (mv && m_done && !flush)
       $display("%0t LSU LD  pc=%h pa=%h hit=%b fwd=%b raw=%h res=%h stq_cnt=%0d", $time, mu.pc, m_pa, dc_ld_hit, fwd_mask, m_raw, m_res, s_cnt);
-    if (0)
-      $display("%0t LSU STQ cnt=%0d ccnt=%0d head_addr=%h io=%b dc_st_req=%b done=%b m_wr=%b mv=%b",
-               $time, s_cnt, s_ccnt, {s_addr[dh],3'b0}, s_io[dh], dc_st_req, dc_st_done, m_wr, mv);
-    if (dc_st_req && dc_st_done)
-      $display("%0t LSU DRN addr=%h data=%h mask=%b", $time, dc_st_addr, dc_st_data, dc_st_mask);
+    if (dc_st.valid && dc_st_done)
+      $display("%0t LSU DRN addr=%h data=%h mask=%b", $time, dc_st.addr, dc_st.data, dc_st.mask);
   end
 `endif
   // ------------------------------------------------------------------ sequential
@@ -435,8 +410,8 @@ module kz_lsu
       io_st_wait <= 1'b0;
     end else begin
       // ---------------- PTW fault latch ----------------
-      if (ptw_rsp_valid && ptw_rsp_is_d && (ptw_rsp_pf || ptw_rsp_af)) begin
-        pf_v <= 1'b1; pf_vpn <= ptw_rsp_vpn; pf_is_pf <= ptw_rsp_pf;
+      if (ptw_rsp.valid && ptw_rsp.is_d && (ptw_rsp.pf || ptw_rsp.af)) begin
+        pf_v <= 1'b1; pf_vpn <= ptw_rsp.vpn; pf_is_pf <= ptw_rsp.pf;
       end
       if (tlb_flush || flush) pf_v <= 1'b0;
 
@@ -467,7 +442,7 @@ module kz_lsu
         s_head <= hd; s_cmt <= cm; s_tail <= tl; s_cnt <= cnt; s_ccnt <= ccnt;
       end
       // IO store handshake
-      if (io_req && io_we && io_gnt) io_st_wait <= 1'b1;
+      if (io_req.valid && io_req.we && io_rsp.gnt) io_st_wait <= 1'b1;
       if (io_st_done) io_st_wait <= 1'b0;
 
       if (clear_resv) resv_v <= 1'b0;
@@ -490,7 +465,7 @@ module kz_lsu
           q_head <= q_head + 1'b1;
           cnt = cnt - 1'b1;
         end
-        for (int k = 0; k < 2; k++) begin
+        for (int k = 0; k < DEC_W; k++) begin
           if (enq_valid[k]) begin
             q_u[tl]   <= enq_uop[k];
             q_rdy[tl] <= {1'b1, enq_rdy[k][1:0]};
@@ -520,7 +495,7 @@ module kz_lsu
         end else if (mv && m_done) begin
           mv <= 1'b0;
         end
-        if (mv && m_io && io_req && !io_we && io_gnt) m_io_sent <= 1'b1;
+        if (mv && m_io && io_req.valid && !io_req.we && io_rsp.gnt) m_io_sent <= 1'b1;
 
         // reservation
         if (mv && m_done) begin

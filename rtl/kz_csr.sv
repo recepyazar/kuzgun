@@ -27,7 +27,7 @@ module kz_csr
   input  logic         sret,
   output logic [63:0]  x_pc,
   // retirement
-  input  logic [1:0]   n_retire,
+  input  logic [COMMIT_CW-1:0] n_retire,
   input  logic [4:0]   fflags_acc,
   input  logic         fs_dirty,
   // interrupts
@@ -39,18 +39,7 @@ module kz_csr
   output logic         irq_take,
   output logic [5:0]   irq_code,
   // state to pipeline
-  output logic [1:0]   priv,
-  output logic         sv39,
-  output logic [43:0]  satp_ppn,
-  output logic         mprv,
-  output logic [1:0]   mpp,
-  output logic         sum,
-  output logic         mxr,
-  output logic         fs_off,
-  output logic [2:0]   frm,
-  output logic         tvm,
-  output logic         tw,
-  output logic         tsr
+  output csr_state_t   state
 );
   // ---------------------------------------------------------------- state
   logic [1:0]  prv;
@@ -72,18 +61,18 @@ module kz_csr
   localparam logic [63:0] MIE_MASK     = 64'h0000_0000_0000_0AAA;
   localparam logic [63:0] SIE_MASK     = 64'h0000_0000_0000_0222;
 
-  assign priv     = prv;
-  assign sv39     = (satp[63:60] == 4'd8);
-  assign satp_ppn = satp[43:0];
-  assign mprv     = s_mprv;
-  assign mpp      = s_mpp;
-  assign sum      = s_sum;
-  assign mxr      = s_mxr;
-  assign fs_off   = (s_fs == 2'b00);
-  assign frm      = frm_r;
-  assign tvm      = s_tvm;
-  assign tw       = s_tw;
-  assign tsr      = s_tsr;
+  assign state.priv     = prv;
+  assign state.sv39     = (satp[63:60] == 4'd8);
+  assign state.satp_ppn = satp[43:0];
+  assign state.mprv     = s_mprv;
+  assign state.mpp      = s_mpp;
+  assign state.sum      = s_sum;
+  assign state.mxr      = s_mxr;
+  assign state.fs_off   = (s_fs == 2'b00);
+  assign state.frm      = frm_r;
+  assign state.tvm      = s_tvm;
+  assign state.tw       = s_tw;
+  assign state.tsr      = s_tsr;
 
   logic [63:0] mstatus_v, sstatus_v, mip_v;
   always_comb begin

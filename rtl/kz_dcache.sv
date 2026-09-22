@@ -7,7 +7,9 @@
 //   * ptw : 8-byte read for the page-table walker (req/gnt/rvalid)
 //   * st  : byte-masked write (store drain / AMO); hit -> done this cycle
 //   * flush (fence.i): write back all dirty lines
-module kz_dcache #(
+module kz_dcache
+  import kz_pkg::*;
+#(
   parameter int SETS = 64,
   parameter int WAYS = 4
 ) (
@@ -25,23 +27,28 @@ module kz_dcache #(
   output logic         ptw_rvalid,
   output logic [63:0]  ptw_rdata,
   // store port
-  input  logic         st_req,
-  input  logic [55:0]  st_addr,
-  input  logic [63:0]  st_data,
-  input  logic [7:0]   st_mask,
+  input  dc_st_req_t   st,
   output logic         st_done,
   // flush
   input  logic         flush_req,
   output logic         flush_done,
   // memory
-  output logic         mem_req,
-  output logic         mem_we,
-  output logic [55:0]  mem_addr,
-  output logic [511:0] mem_wdata,
-  input  logic         mem_gnt,
-  input  logic         mem_rvalid,     // read data / write ack
-  input  logic [511:0] mem_rdata
+  output line_req_t    mem_req,
+  input  line_rsp_t    mem_rsp
 );
+  logic         st_req;
+  logic [55:0]  st_addr;
+  logic [63:0]  st_data;
+  logic [7:0]   st_mask;
+  assign st_req  = st.valid;
+  assign st_addr = st.addr;
+  assign st_data = st.data;
+  assign st_mask = st.mask;
+  logic         mem_gnt, mem_rvalid;
+  logic [511:0] mem_rdata;
+  assign mem_gnt    = mem_rsp.gnt;
+  assign mem_rvalid = mem_rsp.rvalid;
+  assign mem_rdata  = mem_rsp.rdata;
   localparam int IW = $clog2(SETS);
   localparam int WW = $clog2(WAYS);
   localparam int TAGW = 56 - 6 - IW;
@@ -68,13 +75,13 @@ module kz_dcache #(
   end
 
   typedef enum logic [2:0] { S_IDLE, S_WB, S_WB_WAIT, S_RD, S_RD_WAIT, S_FL_SCAN, S_FL_WB, S_FL_WAIT } st_e;
-  st_e st;
+  st_e st_q;
   logic [55:0]   miss_addr;
   logic [WW-1:0] miss_way;
   logic [IW+WW:0] fl_idx;   // flush scan index (set*WAYS + way), one extra bit for end
 
   logic idle;
-  assign idle = (st == S_IDLE);
+  assign idle = (st_q == S_IDLE);
 
   assign ld_hit  = ld_req && ld_h;
   assign ld_data = data[set_of(ld_addr)][ld_w][ld_addr[5:3]];
@@ -108,34 +115,31 @@ module kz_dcache #(
   assign fl_way = fl_idx[WW-1:0];
 
   always_comb begin
-    mem_req   = 1'b0;
-    mem_we    = 1'b0;
-    mem_addr  = '0;
-    mem_wdata = '0;
-    unique case (st)
+    mem_req = '0;
+    unique case (st_q)
       S_WB: begin
-        mem_req  = 1'b1; mem_we = 1'b1;
-        mem_addr = {tag[set_of(miss_addr)][miss_way], set_of(miss_addr), 6'd0};
-        for (int i = 0; i < 8; i++) mem_wdata[i*64 +: 64] = data[set_of(miss_addr)][miss_way][i];
+        mem_req.valid = 1'b1; mem_req.we = 1'b1;
+        mem_req.addr  = {tag[set_of(miss_addr)][miss_way], set_of(miss_addr), 6'd0};
+        for (int i = 0; i < 8; i++) mem_req.wdata[i*64 +: 64] = data[set_of(miss_addr)][miss_way][i];
       end
       S_RD: begin
-        mem_req  = 1'b1; mem_we = 1'b0;
-        mem_addr = {miss_addr[55:6], 6'd0};
+        mem_req.valid = 1'b1; mem_req.we = 1'b0;
+        mem_req.addr  = {miss_addr[55:6], 6'd0};
       end
       S_FL_WB: begin
-        mem_req  = 1'b1; mem_we = 1'b1;
-        mem_addr = {tag[fl_set][fl_way], fl_set, 6'd0};
-        for (int i = 0; i < 8; i++) mem_wdata[i*64 +: 64] = data[fl_set][fl_way][i];
+        mem_req.valid = 1'b1; mem_req.we = 1'b1;
+        mem_req.addr  = {tag[fl_set][fl_way], fl_set, 6'd0};
+        for (int i = 0; i < 8; i++) mem_req.wdata[i*64 +: 64] = data[fl_set][fl_way][i];
       end
       default: ;
     endcase
   end
 
-  assign flush_done = (st == S_FL_SCAN) && (fl_idx[IW+WW] == 1'b1);
+  assign flush_done = (st_q == S_FL_SCAN) && (fl_idx[IW+WW] == 1'b1);
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      st <= S_IDLE;
+      st_q <= S_IDLE;
       for (int s = 0; s < SETS; s++) begin
         rr[s] <= '0;
         for (int w = 0; w < WAYS; w++) begin
@@ -155,11 +159,11 @@ module kz_dcache #(
         dirty[set_of(st_addr)][st_w] <= 1'b1;
       end
 
-      unique case (st)
+      unique case (st_q)
         S_IDLE: begin
           if (flush_req) begin
             fl_idx <= '0;
-            st <= S_FL_SCAN;
+            st_q <= S_FL_SCAN;
           end else if (start_miss) begin
             logic [WW-1:0] vw;
             logic found;
@@ -170,39 +174,39 @@ module kz_dcache #(
             if (!found) rr[set_of(start_addr)] <= rr[set_of(start_addr)] + 1'b1;
             miss_addr <= start_addr;
             miss_way  <= vw;
-            st <= (valid[set_of(start_addr)][vw] && dirty[set_of(start_addr)][vw]) ? S_WB : S_RD;
+            st_q <= (valid[set_of(start_addr)][vw] && dirty[set_of(start_addr)][vw]) ? S_WB : S_RD;
           end
         end
-        S_WB:      if (mem_gnt) st <= S_WB_WAIT;
+        S_WB:      if (mem_gnt) st_q <= S_WB_WAIT;
         S_WB_WAIT: if (mem_rvalid) begin
           dirty[set_of(miss_addr)][miss_way] <= 1'b0;
           valid[set_of(miss_addr)][miss_way] <= 1'b0;
-          st <= S_RD;
+          st_q <= S_RD;
         end
-        S_RD:      if (mem_gnt) st <= S_RD_WAIT;
+        S_RD:      if (mem_gnt) st_q <= S_RD_WAIT;
         S_RD_WAIT: if (mem_rvalid) begin
           for (int i = 0; i < 8; i++) data[set_of(miss_addr)][miss_way][i] <= mem_rdata[i*64 +: 64];
           tag  [set_of(miss_addr)][miss_way] <= tag_of(miss_addr);
           valid[set_of(miss_addr)][miss_way] <= 1'b1;
           dirty[set_of(miss_addr)][miss_way] <= 1'b0;
-          st <= S_IDLE;
+          st_q <= S_IDLE;
         end
         S_FL_SCAN: begin
           if (fl_idx[IW+WW]) begin
-            st <= S_IDLE;
+            st_q <= S_IDLE;
           end else if (valid[fl_set][fl_way] && dirty[fl_set][fl_way]) begin
-            st <= S_FL_WB;
+            st_q <= S_FL_WB;
           end else begin
             fl_idx <= fl_idx + 1'b1;
           end
         end
-        S_FL_WB:   if (mem_gnt) st <= S_FL_WAIT;
+        S_FL_WB:   if (mem_gnt) st_q <= S_FL_WAIT;
         S_FL_WAIT: if (mem_rvalid) begin
           dirty[fl_set][fl_way] <= 1'b0;
           fl_idx <= fl_idx + 1'b1;
-          st <= S_FL_SCAN;
+          st_q <= S_FL_SCAN;
         end
-        default: st <= S_IDLE;
+        default: st_q <= S_IDLE;
       endcase
     end
   end
@@ -211,6 +215,6 @@ module kz_dcache #(
   always_ff @(posedge clk) dbg_cyc <= dbg_cyc + 1;
   always_ff @(posedge clk) if (dbg_cyc > 15000 && dbg_cyc < 15005)
     $display("%0t DC st=%0d ld_req=%b ptw_req=%b st_req=%b st_h=%b flush_req=%b ptw_addr=%h st_addr=%h",
-             $time, st, ld_req, ptw_req, st_req, st_h, flush_req, ptw_addr, st_addr);
+             $time, st_q, ld_req, ptw_req, st_req, st_h, flush_req, ptw_addr, st_addr);
 `endif
 endmodule

@@ -1,68 +1,53 @@
 // ============================================================================
-// Decode stage: 2-wide decode + authoritative branch prediction
+// Decode stage: DEC_W-wide decode + authoritative branch prediction
 //   * RVC expansion, full RV64GC decode
 //   * TAGE-SC-L direction prediction, RAS for returns, direct targets
 //     computed here, BTB target reused for indirect jumps
 //   * at most one control-flow instruction per cycle (single predictor port)
 //   * redirects fetch when its prediction differs from the BTB-steered path
-// Output: a 2-slot pipeline register towards rename.
+// Output: a DEC_W-slot pipeline register towards rename.
 // ============================================================================
 module kz_decode
   import kz_pkg::*;
 (
-  input  logic         clk,
-  input  logic         rst_n,
+  input  logic              clk,
+  input  logic              rst_n,
   // fetch queue
-  input  logic [1:0]   fq_valid,
-  input  logic [63:0]  fq_pc      [2],
-  input  logic [31:0]  fq_raw     [2],
-  input  logic         fq_btb_taken [2],
-  input  logic [63:0]  fq_btb_target[2],
-  input  logic         fq_exc     [2],
-  input  logic [5:0]   fq_cause   [2],
-  input  logic [63:0]  fq_tval    [2],
-  output logic [1:0]   fq_deq,
+  input  logic              fq_valid [DEC_W],
+  input  fetch_entry_t      fq       [DEC_W],
+  output logic [DEC_CW-1:0] fq_deq,
   // CSR state
-  input  logic         fs_off,
+  input  logic              fs_off,
   // control
-  input  logic         flush,          // commit flush (any)
-  input  logic         bk_redirect,    // early mispredict redirect from execute
-  output logic         dec_redirect,
-  output logic [63:0]  dec_redirect_pc,
+  input  logic              flush,          // commit flush (any)
+  input  logic              bk_redirect,    // early mispredict redirect from execute
+  output redirect_t         dec_redirect,
   // BTB training from decode
-  output logic         btb_upd,
-  output logic [63:0]  btb_upd_pc,
-  output logic [63:0]  btb_upd_target,
-  output logic         btb_upd_cond,
-  output logic         btb_upd_taken,
+  output btb_upd_t          btb_upd,
   // commit-side predictor training
-  input  logic         c_valid,
-  input  logic [63:0]  c_pc,
-  input  cf_e          c_cf,
-  input  logic         c_taken,
-  input  logic         c_rvc,
+  input  bp_commit_t        bp_commit,
   // to rename
-  output logic [1:0]   dr_valid,
-  output uop_t         dr_uop [2],
-  input  logic [1:0]   rn_accept,      // number of dr slots consumed this cycle
+  output logic              dr_valid [DEC_W],
+  output uop_t              dr_uop   [DEC_W],
+  input  logic [DEC_CW-1:0] rn_accept,      // number of dr slots consumed this cycle
   // stats
-  output logic [2:0]   pred_src
+  output logic [2:0]        pred_src
 );
   // ---------------------------------------------------------------- decoders
-  uop_t        du [2];
-  logic [31:0] ex [2];
-  logic        exill [2];
-  logic        isrvc [2];
-  for (genvar i = 0; i < 2; i++) begin : g_dec
-    assign isrvc[i] = (fq_raw[i][1:0] != 2'b11);
-    kz_rvc_expand u_rvc (.ci(fq_raw[i][15:0]), .instr(ex[i]), .illegal(exill[i]));
+  uop_t        du    [DEC_W];
+  logic [31:0] ex    [DEC_W];
+  logic        exill [DEC_W];
+  logic        isrvc [DEC_W];
+  for (genvar i = 0; i < DEC_W; i++) begin : g_dec
+    assign isrvc[i] = (fq[i].raw[1:0] != 2'b11);
+    kz_rvc_expand u_rvc (.ci(fq[i].raw[15:0]), .instr(ex[i]), .illegal(exill[i]));
     kz_decoder u_dec (
-      .pc(fq_pc[i]),
-      .instr(isrvc[i] ? ex[i] : fq_raw[i]),
-      .raw(isrvc[i] ? {16'd0, fq_raw[i][15:0]} : fq_raw[i]),
+      .pc(fq[i].pc),
+      .instr(isrvc[i] ? ex[i] : fq[i].raw),
+      .raw(isrvc[i] ? {16'd0, fq[i].raw[15:0]} : fq[i].raw),
       .rvc(isrvc[i]),
       .rvc_illegal(isrvc[i] && exill[i]),
-      .fetch_exc(fq_exc[i]), .fetch_cause(fq_cause[i]), .fetch_tval(fq_tval[i]),
+      .fetch_exc(fq[i].exc), .fetch_cause(fq[i].cause), .fetch_tval(fq[i].tval),
       .fs_off(fs_off),
       .uop(du[i])
     );
@@ -80,90 +65,135 @@ module kz_decode
   logic        pr_ready;
   logic [63:0] p_pc;
   logic        s_valid, s_cond, s_taken;
+  logic [1:0]  s_type;
+  logic [63:0] s_target;
 
   kz_tage_sc_l u_bp (
     .clk, .rst_n,
     .p_pc(p_pc), .p_taken(p_taken), .p_src(pred_src),
-    .s_valid(s_valid), .s_pc(p_pc), .s_cond(s_cond), .s_taken(s_taken),
-    .c_valid(c_valid), .c_pc(c_pc), .c_cond(c_cf == CF_BR), .c_taken(c_taken),
+    .s_valid(s_valid), .s_pc(p_pc), .s_type(s_type), .s_taken(s_taken), .s_target(s_target),
+    .c_valid(bp_commit.valid), .c_pc(bp_commit.pc), .c_type(bp_commit.btype), .c_taken(bp_commit.taken),
+    .c_target(bp_commit.target),
     .flush(flush), .ready(pr_ready)
+  );
+
+  // ---------------------------------------------------------------- indirect target predictor
+  logic        it_hit;
+  logic [63:0] it_target;
+  kz_ittage u_itp (
+    .clk, .rst_n,
+    .p_pc(p_pc), .p_hit(it_hit), .p_target(it_target),
+    .s_valid(s_valid), .s_pc(p_pc), .s_taken(s_taken), .s_target(s_target),
+    .c_valid(bp_commit.valid), .c_train(bp_commit.btype == 2'd2 && bp_commit.cf != CF_RET),
+    .c_pc(bp_commit.pc), .c_taken(bp_commit.taken), .c_target(bp_commit.target),
+    .flush(flush)
   );
 
   // ---------------------------------------------------------------- control
   logic wait_flush;
-  logic [1:0] dr_cnt_after;
-  assign dr_cnt_after = 2'(dr_valid[0]) + 2'(dr_valid[1]) - rn_accept;
+  int   dr_cnt;
+  always_comb begin
+    dr_cnt = 0;
+    for (int i = 0; i < DEC_W; i++) if (dr_valid[i]) dr_cnt++;
+  end
 
   logic can_fire;
-  assign can_fire = pr_ready && !wait_flush && !flush && !bk_redirect && (dr_cnt_after == 2'd0)
+  assign can_fire = pr_ready && !wait_flush && !flush && !bk_redirect && (dr_cnt == int'(rn_accept))
                     && fq_valid[0];
 
   function automatic logic [63:0] len_of(input uop_t u);
     return u.rvc ? 64'd2 : 64'd4;
   endfunction
 
+  // the single control-flow instruction that may use the predictor this cycle
+  int ci;
+  always_comb begin
+    ci = -1;
+    for (int i = DEC_W - 1; i >= 0; i--) if (du[i].cf != CF_NONE) ci = i;
+    p_pc = (ci >= 0) ? fq[ci].pc : fq[0].pc;
+  end
+
   // per-slot prediction
-  logic        pt  [2];
-  logic [63:0] ptg [2];
-  logic [63:0] dnext [2], fnext [2];
+  logic        pt    [DEC_W];
+  logic [63:0] ptg   [DEC_W];
+  logic [63:0] dnext [DEC_W], fnext [DEC_W];
 
   always_comb begin
-    logic ctrl0;
-    ctrl0 = (du[0].cf != CF_NONE);
-    p_pc = ctrl0 ? fq_pc[0] : fq_pc[1];
-    for (int i = 0; i < 2; i++) begin
+    for (int i = 0; i < DEC_W; i++) begin
       pt[i]  = 1'b0;
-      ptg[i] = fq_pc[i] + du[i].imm;
+      ptg[i] = fq[i].pc + du[i].imm;
       unique case (du[i].cf)
         CF_BR:  pt[i] = p_taken;
         CF_JAL: pt[i] = 1'b1;
         CF_CALL: begin
           if (du[i].op == BR_JAL) pt[i] = 1'b1;
-          else begin pt[i] = fq_btb_taken[i]; ptg[i] = fq_btb_target[i]; end
+          else if (i == ci && it_hit) begin pt[i] = 1'b1; ptg[i] = it_target; end
+          else begin pt[i] = fq[i].btb_taken; ptg[i] = fq[i].btb_target; end
         end
         CF_RET: begin pt[i] = 1'b1; ptg[i] = ras_s[ras_sp - 4'd1]; end
-        CF_JALR: begin pt[i] = fq_btb_taken[i]; ptg[i] = fq_btb_target[i]; end
+        CF_JALR: begin
+          if (i == ci && it_hit) begin pt[i] = 1'b1; ptg[i] = it_target; end
+          else begin pt[i] = fq[i].btb_taken; ptg[i] = fq[i].btb_target; end
+        end
         default: ;
       endcase
-      dnext[i] = pt[i] ? ptg[i] : fq_pc[i] + len_of(du[i]);
-      fnext[i] = fq_btb_taken[i] ? fq_btb_target[i] : fq_pc[i] + len_of(du[i]);
+      dnext[i] = pt[i] ? ptg[i] : fq[i].pc + len_of(du[i]);
+      fnext[i] = fq[i].btb_taken ? fq[i].btb_target : fq[i].pc + len_of(du[i]);
     end
   end
 
-  logic take0, take1, redir0, redir1;
+  // slot selection: in order, stop after a redirect or before a second
+  // control-flow instruction
+  logic take  [DEC_W];
+  logic redir [DEC_W];
+  int   ntake;
   always_comb begin
-    take0  = can_fire;
-    redir0 = take0 && (dnext[0] != fnext[0]);
-    take1  = take0 && !redir0 && fq_valid[1] && (du[0].cf == CF_NONE);
-    redir1 = take1 && (dnext[1] != fnext[1]);
+    logic stop, seen_cf;
+    stop = !can_fire;
+    seen_cf = 1'b0;
+    ntake = 0;
+    for (int i = 0; i < DEC_W; i++) begin
+      take[i] = 1'b0; redir[i] = 1'b0;
+      if (!stop && fq_valid[i] && !(seen_cf && du[i].cf != CF_NONE)) begin
+        take[i]  = 1'b1;
+        ntake    = i + 1;
+        redir[i] = (dnext[i] != fnext[i]);
+        if (du[i].cf != CF_NONE) seen_cf = 1'b1;
+        if (redir[i]) stop = 1'b1;
+      end else begin
+        stop = 1'b1;
+      end
+    end
   end
 
-  assign fq_deq = take1 ? 2'd2 : (take0 ? 2'd1 : 2'd0);
-  assign dec_redirect    = redir0 || redir1;
-  assign dec_redirect_pc = redir0 ? dnext[0] : dnext[1];
+  assign fq_deq = DEC_CW'(ntake);
+
+  always_comb begin
+    dec_redirect = '0;
+    for (int i = DEC_W - 1; i >= 0; i--)
+      if (redir[i]) begin dec_redirect.valid = 1'b1; dec_redirect.pc = dnext[i]; end
+  end
 
   // predictor speculative update
   always_comb begin
-    int ci;
-    ci = (du[0].cf != CF_NONE) ? 0 : 1;
-    s_valid = (ci == 0) ? (take0 && du[0].cf != CF_NONE) : (take1 && du[1].cf != CF_NONE);
-    s_cond  = (du[ci].cf == CF_BR);
-    s_taken = s_cond ? pt[ci] : 1'b1;
+    s_valid  = (ci >= 0) && take[ci];
+    s_cond   = (ci >= 0) && (du[ci].cf == CF_BR);
+    s_taken  = s_cond ? pt[ci] : 1'b1;
+    s_type   = (ci >= 0) ? bp_type(du[ci].cf, du[ci].op) : 2'd0;
+    s_target = (ci >= 0) ? dnext[ci] : '0;
   end
 
-  // BTB training
+  // BTB training (the redirecting / control-flow slot)
   always_comb begin
-    btb_upd = 1'b0; btb_upd_pc = '0; btb_upd_target = '0; btb_upd_cond = 1'b0; btb_upd_taken = 1'b0;
-    for (int i = 1; i >= 0; i--) begin
-      logic tk;
-      tk = (i == 0) ? take0 : take1;
-      if (tk) begin
+    btb_upd = '0;
+    for (int i = DEC_W - 1; i >= 0; i--) begin
+      if (take[i]) begin
         if (du[i].cf != CF_NONE && pt[i]) begin
-          btb_upd = 1'b1; btb_upd_pc = fq_pc[i]; btb_upd_target = ptg[i];
-          btb_upd_cond = (du[i].cf == CF_BR); btb_upd_taken = 1'b1;
-        end else if (fq_btb_taken[i] && !(du[i].cf == CF_JALR || (du[i].cf == CF_CALL && du[i].op == BR_JALR))) begin
-          btb_upd = 1'b1; btb_upd_pc = fq_pc[i]; btb_upd_target = fq_btb_target[i];
-          btb_upd_cond = 1'b1; btb_upd_taken = 1'b0;
+          btb_upd.valid = 1'b1; btb_upd.pc = fq[i].pc; btb_upd.target = ptg[i];
+          btb_upd.cond = (du[i].cf == CF_BR); btb_upd.taken = 1'b1;
+        end else if (fq[i].btb_taken && !(du[i].cf == CF_JALR || (du[i].cf == CF_CALL && du[i].op == BR_JALR))) begin
+          btb_upd.valid = 1'b1; btb_upd.pc = fq[i].pc; btb_upd.target = fq[i].btb_target;
+          btb_upd.cond = 1'b1; btb_upd.taken = 1'b0;
         end
       end
     end
@@ -172,19 +202,18 @@ module kz_decode
   // ---------------------------------------------------------------- sequential
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      dr_valid <= '0;
-      dr_uop[0] <= '0; dr_uop[1] <= '0;
+      for (int i = 0; i < DEC_W; i++) begin dr_valid[i] <= 1'b0; dr_uop[i] <= '0; end
       wait_flush <= 1'b0;
       ras_sp <= '0; ras_cp <= '0; flush_d <= 1'b0;
       for (int i = 0; i < RAS_N; i++) begin ras_s[i] <= '0; ras_c[i] <= '0; end
     end else begin
       flush_d <= flush;
       // ---- committed RAS ----
-      if (c_valid) begin
-        if (c_cf == CF_CALL) begin
-          ras_c[ras_cp] <= c_pc + (c_rvc ? 64'd2 : 64'd4);
+      if (bp_commit.valid) begin
+        if (bp_commit.cf == CF_CALL) begin
+          ras_c[ras_cp] <= bp_commit.pc + (bp_commit.rvc ? 64'd2 : 64'd4);
           ras_cp <= ras_cp + 4'd1;
-        end else if (c_cf == CF_RET) begin
+        end else if (bp_commit.cf == CF_RET) begin
           ras_cp <= ras_cp - 4'd1;
         end
       end
@@ -193,10 +222,8 @@ module kz_decode
         ras_s  <= ras_c;
         ras_sp <= ras_cp;
       end else if (s_valid) begin
-        int ci;
-        ci = (du[0].cf != CF_NONE) ? 0 : 1;
         if (du[ci].cf == CF_CALL) begin
-          ras_s[ras_sp] <= fq_pc[ci] + len_of(du[ci]);
+          ras_s[ras_sp] <= fq[ci].pc + len_of(du[ci]);
           ras_sp <= ras_sp + 4'd1;
         end else if (du[ci].cf == CF_RET) begin
           ras_sp <= ras_sp - 4'd1;
@@ -205,26 +232,29 @@ module kz_decode
 
       // ---- decode -> rename register ----
       if (flush) begin
-        dr_valid <= '0;
+        for (int i = 0; i < DEC_W; i++) dr_valid[i] <= 1'b0;
         wait_flush <= 1'b0;
       end else if (bk_redirect) begin
-        dr_valid <= '0;
+        for (int i = 0; i < DEC_W; i++) dr_valid[i] <= 1'b0;
         wait_flush <= 1'b1;
-      end else if (take0) begin
-        uop_t u0, u1;
-        u0 = du[0]; u1 = du[1];
-        u0.pred_taken = pt[0]; u0.pred_target = ptg[0];
-        u1.pred_taken = pt[1]; u1.pred_target = ptg[1];
-        dr_uop[0] <= u0;
-        dr_uop[1] <= u1;
-        dr_valid  <= {take1, 1'b1};
-      end else begin
+      end else if (ntake != 0) begin
+        for (int i = 0; i < DEC_W; i++) begin
+          uop_t u;
+          u = du[i];
+          u.pred_taken  = pt[i];
+          u.pred_target = ptg[i];
+          dr_uop[i]   <= u;
+          dr_valid[i] <= take[i];
+        end
+      end else if (rn_accept != 0) begin
         // shift out consumed slots
-        if (rn_accept == 2'd1) begin
-          dr_uop[0] <= dr_uop[1];
-          dr_valid  <= {1'b0, dr_valid[1]};
-        end else if (rn_accept == 2'd2) begin
-          dr_valid <= '0;
+        for (int i = 0; i < DEC_W; i++) begin
+          if (i + int'(rn_accept) < DEC_W) begin
+            dr_uop[i]   <= dr_uop[i + int'(rn_accept)];
+            dr_valid[i] <= dr_valid[i + int'(rn_accept)];
+          end else begin
+            dr_valid[i] <= 1'b0;
+          end
         end
       end
     end

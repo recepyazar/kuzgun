@@ -2,7 +2,7 @@
 // Kuzgun RV64GC out-of-order core — shared package
 // ----------------------------------------------------------------------------
 // Microarchitecture summary (see docs/ARCHITECTURE.md for details):
-//   * 2-wide decode / rename / dispatch / commit
+//   * N-wide decode / rename / dispatch / commit (see Configuration)
 //   * Unified 64-bit physical register file shared by integer and FP
 //     architectural registers (single tag space => single wakeup network)
 //   * Recovery is performed at commit (retirement RAT + freelist rewind);
@@ -13,23 +13,64 @@
 package kz_pkg;
 
   // --------------------------------------------------------------------------
-  // Global parameters
+  // Configuration
+  //   Select a preset with +define+KZ_CFG_1W / KZ_CFG_4W (default: 2-wide).
+  //   FETCH_BYTES : aligned fetch block per cycle (8 or 16)
+  //   DEC_W       : decode = rename = dispatch width
+  //   COMMIT_W    : retire width
+  //   INT_PORTS   : integer issue ports (port 0: ALU+BRU+MUL+DIV, others ALU)
   // --------------------------------------------------------------------------
   localparam int XLEN      = 64;
   localparam int VLEN      = 39;          // Sv39 virtual address bits
   localparam int PLEN      = 56;          // physical address bits
 
-  localparam int NUM_PREG  = 128;
-  localparam int PREG_W    = $clog2(NUM_PREG);
-  localparam int ROB_SIZE  = 64;
-  localparam int ROB_W     = $clog2(ROB_SIZE);
-  localparam int IQ_INT    = 16;
-  localparam int IQ_FP     = 12;
-  localparam int MEMQ_SIZE = 16;
-  localparam int MEMQ_W    = $clog2(MEMQ_SIZE);
-  localparam int STQ_SIZE  = 16;
-  localparam int STQ_W     = $clog2(STQ_SIZE);
-  localparam int FQ_SIZE   = 16;          // fetch queue (instructions)
+`ifdef KZ_CFG_1W
+  localparam int FETCH_BYTES = 8;
+  localparam int DEC_W       = 1;
+  localparam int COMMIT_W    = 1;
+  localparam int INT_PORTS   = 1;
+  localparam int NUM_PREG    = 96;
+  localparam int ROB_SIZE    = 32;
+  localparam int IQ_INT      = 8;
+  localparam int IQ_FP       = 8;
+  localparam int MEMQ_SIZE   = 8;
+  localparam int STQ_SIZE    = 8;
+  localparam int FQ_SIZE     = 8;
+`elsif KZ_CFG_4W
+  localparam int FETCH_BYTES = 16;
+  localparam int DEC_W       = 4;
+  localparam int COMMIT_W    = 4;
+  localparam int INT_PORTS   = 3;
+  localparam int NUM_PREG    = 192;
+  localparam int ROB_SIZE    = 128;
+  localparam int IQ_INT      = 32;
+  localparam int IQ_FP       = 16;
+  localparam int MEMQ_SIZE   = 32;
+  localparam int STQ_SIZE    = 32;
+  localparam int FQ_SIZE     = 32;
+`else
+  localparam int FETCH_BYTES = 8;
+  localparam int DEC_W       = 2;
+  localparam int COMMIT_W    = 2;
+  localparam int INT_PORTS   = 2;
+  localparam int NUM_PREG    = 128;
+  localparam int ROB_SIZE    = 64;
+  localparam int IQ_INT      = 16;
+  localparam int IQ_FP       = 12;
+  localparam int MEMQ_SIZE   = 16;
+  localparam int STQ_SIZE    = 16;
+  localparam int FQ_SIZE     = 16;
+`endif
+
+  localparam int FETCH_SLOTS = FETCH_BYTES / 2;   // halfword slots per fetch block
+  localparam int FSLOT_W     = $clog2(FETCH_SLOTS);
+  localparam int FOFF_W      = $clog2(FETCH_BYTES);
+  localparam int PREG_W      = $clog2(NUM_PREG);
+  localparam int ROB_W       = $clog2(ROB_SIZE);
+  localparam int MEMQ_W      = $clog2(MEMQ_SIZE);
+  localparam int STQ_W       = $clog2(STQ_SIZE);
+  localparam int DEC_CW      = $clog2(DEC_W + 1);     // width of a 0..DEC_W count
+  localparam int COMMIT_CW   = $clog2(COMMIT_W + 1);
 
   localparam logic [63:0] RESET_PC = 64'h0000_0000_0000_1000;   // boot ROM (Spike-compatible reset vector)
 
@@ -238,14 +279,173 @@ package kz_pkg;
     logic [4:0]        fflags;
   } cmpl_t;
 
-  // Write-back / completion port count
-  //   0: ALU0/BRU  1: ALU1  2: MUL  3: DIV  4: MEM  5: FPU  6: SYS(commit)
-  localparam int NUM_WB = 7;
+  // --------------------------------------------------------------------------
+  // Writeback / wakeup / completion port map
+  //   [0 .. INT_PORTS-1] : integer ALU ports (port 0 also BRU)
+  //   WB_MUL, WB_DIV, WB_MEM, WB_FPU, WB_SYS
+  // Early wakeups (fixed latency) are broadcast two cycles before the value
+  // appears on the bus; late wakeups in the cycle the PRF is written.
+  // --------------------------------------------------------------------------
+  localparam int WB_MUL   = INT_PORTS;
+  localparam int WB_DIV   = INT_PORTS + 1;
+  localparam int WB_MEM   = INT_PORTS + 2;
+  localparam int WB_FPU   = INT_PORTS + 3;
+  localparam int WB_SYS   = INT_PORTS + 4;
+  localparam int NUM_WB   = INT_PORTS + 5;
+  localparam int NUM_WAKE = NUM_WB;
+  // completion ports: int ports, MUL, DIV, LSU(A), LSU(M), FPU
+  localparam int NCMPL    = INT_PORTS + 5;
 
-  // Wakeup: an early wakeup (for fixed latency units) is a tag broadcast two
-  // cycles before the value appears on its writeback bus.  Late wakeups are
-  // broadcast in the same cycle the value is written to the PRF.
-  localparam int NUM_WAKE = 7;
+  // --------------------------------------------------------------------------
+  // Interface structs
+  // --------------------------------------------------------------------------
+  // Fetch queue entry (frontend -> decode)
+  typedef struct packed {
+    logic [63:0] pc;
+    logic [31:0] raw;          // 16-bit (zero-extended) or 32-bit instruction
+    logic        btb_taken;
+    logic [63:0] btb_target;
+    logic        exc;
+    logic [5:0]  cause;
+    logic [63:0] tval;
+  } fetch_entry_t;
+
+  // Frontend redirect
+  typedef struct packed {
+    logic        valid;
+    logic [63:0] pc;
+  } redirect_t;
+
+  // BTB training
+  typedef struct packed {
+    logic        valid;
+    logic [63:0] pc;
+    logic [63:0] target;
+    logic        cond;
+    logic        taken;
+  } btb_upd_t;
+
+  // Predictor / RAS commit-time training
+  typedef struct packed {
+    logic        valid;
+    logic [63:0] pc;
+    cf_e         cf;
+    logic [1:0]  btype;        // predictor branch type: 0 direct, 1 cond, 2 indirect
+    logic        taken;
+    logic [63:0] target;       // actual next pc
+    logic        rvc;
+  } bp_commit_t;
+
+  // predictor branch type of a uop
+  function automatic logic [1:0] bp_type(input cf_e cf, input logic [4:0] op);
+    if (cf == CF_BR) return 2'd1;
+    if (cf == CF_JALR || cf == CF_RET || (cf == CF_CALL && op == BR_JALR)) return 2'd2;
+    return 2'd0;
+  endfunction
+
+  // Page-table walker
+  typedef struct packed {
+    logic        valid;
+    logic [26:0] vpn;
+  } ptw_req_t;
+
+  typedef struct packed {
+    logic        valid;
+    logic        is_d;         // response belongs to the DTLB
+    logic        pf;           // page fault
+    logic        af;           // access fault
+    logic [26:0] vpn;
+    logic [43:0] ppn;
+    logic [1:0]  level;        // 0: 4K 1: 2M 2: 1G
+    logic [7:0]  perm;         // {D,A,G,U,X,W,R,V}
+  } ptw_rsp_t;
+
+  // Architectural state broadcast from the CSR file
+  typedef struct packed {
+    logic [1:0]  priv;
+    logic        sv39;
+    logic [43:0] satp_ppn;
+    logic        mprv;
+    logic [1:0]  mpp;
+    logic        sum;
+    logic        mxr;
+    logic        fs_off;
+    logic [2:0]  frm;
+    logic        tvm;
+    logic        tw;
+    logic        tsr;
+  } csr_state_t;
+
+  // Cache-line memory port (I$ refill, D$ refill/writeback)
+  typedef struct packed {
+    logic         valid;
+    logic         we;
+    logic [55:0]  addr;
+    logic [511:0] wdata;
+  } line_req_t;
+
+  typedef struct packed {
+    logic         gnt;
+    logic         rvalid;      // read data valid / write acknowledge
+    logic [511:0] rdata;
+  } line_rsp_t;
+
+  // Uncached IO port (dword-aligned address, byte lanes)
+  typedef struct packed {
+    logic        valid;
+    logic        we;
+    logic [55:0] addr;
+    logic [63:0] wdata;
+    logic [7:0]  mask;
+  } io_req_t;
+
+  typedef struct packed {
+    logic        gnt;
+    logic        rvalid;
+    logic [63:0] rdata;
+  } io_rsp_t;
+
+  // D-cache store port
+  typedef struct packed {
+    logic        valid;
+    logic [55:0] addr;
+    logic [63:0] data;
+    logic [7:0]  mask;
+  } dc_st_req_t;
+
+  // ROB entry (head view)
+  typedef struct packed {
+    uop_t        uop;
+    logic        done;
+    logic        exc;
+    logic [5:0]  cause;
+    logic [63:0] tval;
+    logic        mispred;
+    logic        taken;
+    logic [63:0] target;
+    logic [4:0]  fflags;
+  } rob_entry_t;
+
+  // Retirement info to rename
+  typedef struct packed {
+    logic              valid;
+    logic              rd_en;
+    logic              rd_fp;
+    logic [4:0]        rd;
+    logic [PREG_W-1:0] pdst;
+    logic [PREG_W-1:0] old_pdst;
+  } commit_t;
+
+  // Performance counters
+  typedef struct packed {
+    logic [63:0] cycles;
+    logic [63:0] instret;
+    logic [63:0] cond_br;
+    logic [63:0] cond_misp;
+    logic [63:0] jalr;
+    logic [63:0] jalr_misp;
+    logic [63:0] dec_redirect;
+  } perf_t;
 
   function automatic logic [63:0] sext32(input logic [31:0] v);
     return {{32{v[31]}}, v};

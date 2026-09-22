@@ -13,9 +13,9 @@ module kz_iq
   input  logic               flush,
   input  logic [ROB_W-1:0]   rob_head,
   // enqueue
-  input  logic [1:0]         enq_valid,
-  input  uop_t               enq_uop [2],
-  input  logic [2:0]         enq_rdy [2],
+  input  logic               enq_valid [DEC_W],
+  input  uop_t               enq_uop   [DEC_W],
+  input  logic [2:0]         enq_rdy   [DEC_W],
   output logic [$clog2(N):0] free_cnt,
   // wakeup
   input  logic [NUM_WAKE-1:0] wk_valid,
@@ -91,10 +91,10 @@ module kz_iq
         int k;
         k = 0;
         for (int i = 0; i < N; i++) begin
-          if (!v[i] && k < 2) begin
+          if (!v[i] && k < DEC_W) begin
             // find next enqueue slot
-            while (k < 2 && !enq_valid[k]) k++;
-            if (k < 2) begin
+            while (k < DEC_W && !enq_valid[k]) k++;
+            if (k < DEC_W) begin
               v[i]   <= 1'b1;
               u[i]   <= enq_uop[k];
               rdy[i] <= enq_rdy[k];
