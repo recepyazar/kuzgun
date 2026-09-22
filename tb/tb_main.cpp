@@ -1,0 +1,168 @@
+// Kuzgun Verilator testbench: ELF loader, DRAM model, tohost handling,
+// commit trace (Spike-compatible subset) and performance report.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cstdint>
+#include <string>
+#include <vector>
+#include <fstream>
+#include <elf.h>
+#include "Vkz_soc.h"
+#include "verilated.h"
+#include "svdpi.h"
+
+static const uint64_t DRAM_BASE = 0x80000000ull;
+static uint64_t DRAM_SIZE = 256ull << 20;
+static std::vector<uint8_t> dram;
+static FILE *trace_fp = nullptr;
+static bool uart_quiet = false;
+
+static inline bool in_dram(uint64_t a) { return a >= DRAM_BASE && a < DRAM_BASE + DRAM_SIZE; }
+
+// Boot ROM at 0x1000 (same reset vector as Spike):
+//   auipc t0,0 ; addi a1,t0,32 ; csrr a0,mhartid ; ld t0,24(t0) ; jr t0 ; .dword entry ; dtb @0x1020
+static const uint64_t BROM_BASE = 0x1000;
+static std::vector<uint8_t> brom(0x10000, 0);
+static void brom_init(uint64_t entry, const std::vector<uint8_t> &dtb) {
+  uint32_t code[6] = {0x00000297, 0x02028593, 0xf1402573, 0x0182b283, 0x00028067, 0};
+  memcpy(&brom[0], code, sizeof(code));
+  memcpy(&brom[24], &entry, 8);
+  if (!dtb.empty() && dtb.size() < brom.size() - 32) memcpy(&brom[32], dtb.data(), dtb.size());
+}
+
+extern "C" long long kz_mem_read(long long addr) {
+  uint64_t a = (uint64_t)addr;
+  uint64_t v;
+  if (a >= BROM_BASE && a + 8 <= BROM_BASE + brom.size()) { memcpy(&v, &brom[a - BROM_BASE], 8); return (long long)v; }
+  if (!in_dram(a) || !in_dram(a + 7)) return 0;
+  memcpy(&v, &dram[a - DRAM_BASE], 8);
+  return (long long)v;
+}
+extern "C" void kz_mem_write(long long addr, long long data, char mask) {
+  uint64_t a = (uint64_t)addr;
+  if (!in_dram(a) || !in_dram(a + 7)) return;
+  for (int b = 0; b < 8; b++)
+    if ((mask >> b) & 1) dram[a - DRAM_BASE + b] = (uint8_t)((uint64_t)data >> (8 * b));
+}
+extern "C" void kz_uart_putc(char c) {
+  if (!uart_quiet) { fputc(c, stdout); fflush(stdout); }
+}
+
+extern "C" void kz_trace_commit(long long pc, int insn, int rvc, int rd_en, int rd_fp, int rd,
+                                long long wdata, int priv) {
+  if (!trace_fp) return;
+  if (rvc)
+    fprintf(trace_fp, "core   0: %d 0x%016llx (0x%04x)", priv, (unsigned long long)pc, insn & 0xffff);
+  else
+    fprintf(trace_fp, "core   0: %d 0x%016llx (0x%08x)", priv, (unsigned long long)pc, (unsigned)insn);
+  if (rd_en) {
+    if (rd_fp) fprintf(trace_fp, " f%-2d 0x%016llx", rd, (unsigned long long)wdata);
+    else       fprintf(trace_fp, " x%-2d 0x%016llx", rd, (unsigned long long)wdata);
+  }
+  fprintf(trace_fp, "\n");
+}
+extern "C" void kz_trace_trap(long long epc, int cause, int irq, long long tval) {
+  if (!trace_fp) return;
+  fprintf(trace_fp, "core   0: exception %s%d epc 0x%016llx tval 0x%016llx\n", irq ? "irq " : "", cause,
+          (unsigned long long)epc, (unsigned long long)tval);
+}
+
+struct ElfInfo { uint64_t entry = 0, tohost = 0, fromhost = 0; bool ok = false; };
+
+static ElfInfo load_elf(const char *path) {
+  ElfInfo info;
+  std::ifstream f(path, std::ios::binary);
+  if (!f) { fprintf(stderr, "cannot open %s\n", path); return info; }
+  std::vector<char> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  if (buf.size() < sizeof(Elf64_Ehdr)) return info;
+  auto *eh = (Elf64_Ehdr *)buf.data();
+  if (memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0 || eh->e_ident[EI_CLASS] != ELFCLASS64) {
+    fprintf(stderr, "not an ELF64 file\n"); return info;
+  }
+  info.entry = eh->e_entry;
+  for (int i = 0; i < eh->e_phnum; i++) {
+    auto *ph = (Elf64_Phdr *)(buf.data() + eh->e_phoff + i * eh->e_phentsize);
+    if (ph->p_type != PT_LOAD) continue;
+    uint64_t pa = ph->p_paddr;
+    if (!in_dram(pa) || !in_dram(pa + ph->p_memsz - 1)) {
+      fprintf(stderr, "segment 0x%llx outside DRAM\n", (unsigned long long)pa); continue;
+    }
+    memset(&dram[pa - DRAM_BASE], 0, ph->p_memsz);
+    memcpy(&dram[pa - DRAM_BASE], buf.data() + ph->p_offset, ph->p_filesz);
+  }
+  // symbols
+  auto *sh = (Elf64_Shdr *)(buf.data() + eh->e_shoff);
+  for (int i = 0; i < eh->e_shnum; i++) {
+    if (sh[i].sh_type != SHT_SYMTAB) continue;
+    auto *syms = (Elf64_Sym *)(buf.data() + sh[i].sh_offset);
+    const char *strtab = buf.data() + sh[sh[i].sh_link].sh_offset;
+    size_t n = sh[i].sh_size / sizeof(Elf64_Sym);
+    for (size_t k = 0; k < n; k++) {
+      const char *nm = strtab + syms[k].st_name;
+      if (!strcmp(nm, "tohost"))   info.tohost = syms[k].st_value;
+      if (!strcmp(nm, "fromhost")) info.fromhost = syms[k].st_value;
+    }
+  }
+  info.ok = true;
+  return info;
+}
+
+int main(int argc, char **argv) {
+  Verilated::commandArgs(argc, argv);
+  const char *elf = nullptr;
+  const char *trace = nullptr;
+  uint64_t max_cycles = 20000000;
+  bool quiet = false;
+  for (int i = 1; i < argc; i++) {
+    std::string a = argv[i];
+    if (a.rfind("+elf=", 0) == 0) elf = argv[i] + 5;
+    else if (a.rfind("+trace=", 0) == 0) trace = argv[i] + 7;
+    else if (a.rfind("+max-cycles=", 0) == 0) max_cycles = strtoull(argv[i] + 12, nullptr, 0);
+    else if (a == "+quiet") quiet = true;
+    else if (a == "+uart-quiet") uart_quiet = true;
+  }
+  if (!elf) { fprintf(stderr, "usage: %s +elf=<file> [+trace=<file>] [+max-cycles=N]\n", argv[0]); return 2; }
+  dram.assign(DRAM_SIZE, 0);
+  ElfInfo info = load_elf(elf);
+  if (!info.ok) return 2;
+  brom_init(info.entry, {});
+  if (trace) trace_fp = fopen(trace, "w");
+
+  auto *top = new Vkz_soc;
+  top->clk = 0; top->rst_n = 0;
+  for (int i = 0; i < 4; i++) { top->clk = !top->clk; top->eval(); }
+  top->rst_n = 1;
+
+  int rc = -1;
+  uint64_t cyc = 0;
+  for (; cyc < max_cycles; cyc++) {
+    top->clk = 1; top->eval();
+    if (top->dbg_st_valid && info.tohost && (top->dbg_st_addr & ~7ull) == (info.tohost & ~7ull)) {
+      uint64_t v = top->dbg_st_data;
+      if (v & 1) { rc = (int)(v >> 1); break; }
+    }
+    top->clk = 0; top->eval();
+  }
+  if (trace_fp) fclose(trace_fp);
+
+  uint64_t cycles = top->perf_cycles, inst = top->perf_instret;
+  uint64_t br = top->perf_cond_br, brm = top->perf_cond_misp;
+  uint64_t jr = top->perf_jalr, jrm = top->perf_jalr_misp;
+  if (!quiet || rc != 0) {
+    printf("[kuzgun] %s: %s", elf, rc == 0 ? "PASS" : (rc < 0 ? "TIMEOUT" : "FAIL"));
+    if (rc > 0) printf(" (test %d)", rc);
+    printf("\n");
+  }
+  if (!quiet) {
+    printf("[kuzgun] cycles=%llu instret=%llu IPC=%.3f\n", (unsigned long long)cycles,
+           (unsigned long long)inst, cycles ? (double)inst / cycles : 0.0);
+    printf("[kuzgun] cond branches=%llu mispredicts=%llu accuracy=%.3f%% MPKI=%.3f\n",
+           (unsigned long long)br, (unsigned long long)brm, br ? 100.0 * (br - brm) / br : 100.0,
+           inst ? 1000.0 * brm / inst : 0.0);
+    printf("[kuzgun] indirect/ret=%llu mispredicts=%llu decode-redirects=%llu\n",
+           (unsigned long long)jr, (unsigned long long)jrm, (unsigned long long)top->perf_dec_redirect);
+  }
+  delete top;
+  return rc == 0 ? 0 : 1;
+}

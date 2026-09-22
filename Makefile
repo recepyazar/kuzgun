@@ -1,0 +1,57 @@
+# Kuzgun build: Verilator simulation model + tests
+VERILATOR ?= verilator
+BUILD     ?= build
+FPU       := third_party/cvfpu
+
+FPU_SRCS := \
+  $(FPU)/common_cells/src/cf_math_pkg.sv \
+  $(FPU)/src/fpnew_pkg.sv \
+  $(FPU)/common_cells/src/lzc.sv \
+  $(FPU)/common_cells/src/rr_arb_tree.sv \
+  $(FPU)/src/fpnew_cast_multi.sv \
+  $(FPU)/src/fpnew_classifier.sv \
+  $(wildcard $(FPU)/vendor/opene906/E906_RTL_FACTORY/gen_rtl/clk/rtl/*.v) \
+  $(wildcard $(FPU)/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/*.v) \
+  $(wildcard $(FPU)/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl/*.v) \
+  $(wildcard $(FPU)/vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/*.v) \
+  $(FPU)/src/fpnew_divsqrt_th_32.sv \
+  $(FPU)/src/fpnew_divsqrt_th_64_multi.sv \
+  $(FPU)/src/fpnew_divsqrt_multi.sv \
+  $(FPU)/vendor/cvw/fma/fmalza.sv \
+  $(FPU)/src/fpnew_fma.sv \
+  $(FPU)/src/fpnew_fma_multi.sv \
+  $(FPU)/src/fpnew_noncomp.sv \
+  $(FPU)/src/fpnew_opgroup_block.sv \
+  $(FPU)/src/fpnew_opgroup_fmt_slice.sv \
+  $(FPU)/src/fpnew_opgroup_multifmt_slice.sv \
+  $(FPU)/src/fpnew_rounding.sv \
+  $(FPU)/src/fpnew_top.sv
+
+RTL_SRCS := \
+  rtl/kz_pkg.sv rtl/kz_rvc_expand.sv rtl/kz_decoder.sv rtl/kz_tage_sc_l.sv \
+  rtl/kz_tlb.sv rtl/kz_ptw.sv rtl/kz_dcache.sv rtl/kz_frontend.sv rtl/kz_decode.sv \
+  rtl/kz_rename.sv rtl/kz_iq.sv rtl/kz_rob.sv rtl/kz_exu.sv rtl/kz_lsu.sv rtl/kz_csr.sv \
+  rtl/kz_fpu.sv rtl/kz_core.sv rtl/kz_soc.sv
+
+VFLAGS := --cc --exe --build -j 2 --top-module kz_soc -O3 --x-assign fast --x-initial fast \
+  -Wno-fatal -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME \
+  -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-LATCH -Wno-MULTIDRIVEN \
+  -Wno-TIMESCALEMOD -Wno-SELRANGE -Wno-ALWCOMBORDER -Wno-BLKANDNBLK -Wno-UNSIGNED -Wno-CMPCONST \
+  +incdir+$(FPU)/common_cells/include -DKZ_TRACE \
+  -CFLAGS "-O2 -march=native" --Mdir $(BUILD)/obj
+
+SIM := $(BUILD)/obj/Vkz_soc
+DBG := $(BUILD)/dbg/Vkz_soc
+
+.PHONY: sim clean
+sim: $(SIM)
+
+$(SIM): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
+	$(VERILATOR) $(VFLAGS) $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
+
+clean:
+	rm -rf $(BUILD)
+
+dbg: $(DBG)
+$(DBG): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
+	$(VERILATOR) $(subst $(BUILD)/obj,$(BUILD)/dbg,$(VFLAGS)) -DKZ_DEBUG $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
