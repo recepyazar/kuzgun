@@ -49,6 +49,7 @@ DBG := $(BUILD)/dbg_$(CFG)/Vkz_soc
 sim: $(SIM)
 
 $(SIM): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
+	@mkdir -p $(BUILD)
 	$(VERILATOR) $(VFLAGS) $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
 
 clean:
@@ -56,12 +57,14 @@ clean:
 
 dbg: $(DBG)
 $(DBG): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
+	@mkdir -p $(BUILD)
 	$(VERILATOR) $(subst $(BUILD)/obj_,$(BUILD)/dbg_,$(VFLAGS)) -DKZ_DEBUG $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
 
 # Standalone predictor harness (RTL TAGE-SC-L on a branch trace)
 BP := $(BUILD)/bp/Vkz_tage_sc_l
 bp: $(BP)
 $(BP): rtl/kz_tage_sc_l.sv tb/tb_bp.cpp
+	@mkdir -p $(BUILD)
 	$(VERILATOR) --cc --exe --build -j 2 --top-module kz_tage_sc_l -O3 -Wno-fatal -Wno-WIDTH \
 	  -CFLAGS "-O2" --Mdir $(BUILD)/bp rtl/kz_tage_sc_l.sv $(CURDIR)/tb/tb_bp.cpp -o Vkz_tage_sc_l
 
