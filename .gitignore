@@ -1,2 +1,4 @@
 build/
+build_*/
 *.log
+!docs/linux_boot.log

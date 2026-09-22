@@ -83,6 +83,8 @@ package kz_pkg;
   localparam logic [63:0] PLIC_SIZE  = 64'h0000_0000_0400_0000;
   localparam logic [63:0] UART_BASE  = 64'h0000_0000_1000_0000;
   localparam logic [63:0] UART_SIZE  = 64'h0000_0000_0000_1000;
+  localparam logic [63:0] TEST_BASE  = 64'h0000_0000_0010_0000;   // sifive,test0 finisher
+  localparam logic [63:0] TEST_SIZE  = 64'h0000_0000_0000_1000;
   localparam logic [63:0] BROM_BASE  = 64'h0000_0000_0000_1000;
   localparam logic [63:0] BROM_SIZE  = 64'h0000_0000_0000_F000;
 
@@ -92,7 +94,8 @@ package kz_pkg;
   function automatic logic is_io(input logic [63:0] pa);
     return ((pa >= CLINT_BASE) && (pa < CLINT_BASE + CLINT_SIZE)) ||
            ((pa >= PLIC_BASE)  && (pa < PLIC_BASE  + PLIC_SIZE))  ||
-           ((pa >= UART_BASE)  && (pa < UART_BASE  + UART_SIZE));
+           ((pa >= UART_BASE)  && (pa < UART_BASE  + UART_SIZE))  ||
+           ((pa >= TEST_BASE)  && (pa < TEST_BASE  + TEST_SIZE));
   endfunction
   function automatic logic is_brom(input logic [63:0] pa);
     return (pa >= BROM_BASE) && (pa < BROM_BASE + BROM_SIZE);

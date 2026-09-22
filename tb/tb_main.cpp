@@ -45,6 +45,12 @@ extern "C" void kz_mem_write(long long addr, long long data, char mask) {
   for (int b = 0; b < 8; b++)
     if ((mask >> b) & 1) dram[a - DRAM_BASE + b] = (uint8_t)((uint64_t)data >> (8 * b));
 }
+static int finish_code = -1;
+extern "C" void kz_finish(int code) {
+  if ((code & 0xffff) == 0x5555) finish_code = 0;
+  else if ((code & 0xffff) == 0x3333) finish_code = (code >> 16) ? (code >> 16) : 1;
+  else finish_code = 0;   // reset request: treat as end of run
+}
 extern "C" void kz_uart_putc(char c) {
   if (!uart_quiet) { fputc(c, stdout); fflush(stdout); }
 }
@@ -112,21 +118,31 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   const char *elf = nullptr;
   const char *trace = nullptr;
+  const char *dtb_path = nullptr;
   uint64_t max_cycles = 20000000;
   bool quiet = false;
+  uint64_t progress = 0;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a.rfind("+elf=", 0) == 0) elf = argv[i] + 5;
     else if (a.rfind("+trace=", 0) == 0) trace = argv[i] + 7;
+    else if (a.rfind("+dtb=", 0) == 0) dtb_path = argv[i] + 5;
     else if (a.rfind("+max-cycles=", 0) == 0) max_cycles = strtoull(argv[i] + 12, nullptr, 0);
     else if (a == "+quiet") quiet = true;
     else if (a == "+uart-quiet") uart_quiet = true;
+    else if (a.rfind("+progress=", 0) == 0) progress = strtoull(argv[i] + 10, nullptr, 0);
   }
   if (!elf) { fprintf(stderr, "usage: %s +elf=<file> [+trace=<file>] [+max-cycles=N]\n", argv[0]); return 2; }
   dram.assign(DRAM_SIZE, 0);
   ElfInfo info = load_elf(elf);
   if (!info.ok) return 2;
-  brom_init(info.entry, {});
+  std::vector<uint8_t> dtb;
+  if (dtb_path) {
+    std::ifstream df(dtb_path, std::ios::binary);
+    dtb.assign((std::istreambuf_iterator<char>(df)), std::istreambuf_iterator<char>());
+    if (dtb.empty()) { fprintf(stderr, "cannot read dtb %s\n", dtb_path); return 2; }
+  }
+  brom_init(info.entry, dtb);
   if (trace) trace_fp = fopen(trace, "w");
 
   auto *top = new Vkz_soc;
@@ -143,6 +159,10 @@ int main(int argc, char **argv) {
       if (v & 1) { rc = (int)(v >> 1); break; }
     }
     top->clk = 0; top->eval();
+    if (finish_code >= 0) { rc = finish_code; break; }
+    if (progress && (cyc % progress) == 0 && cyc)
+      fprintf(stderr, "[kuzgun] %llu Mcycles, instret=%llu\n", (unsigned long long)(cyc / 1000000),
+              (unsigned long long)top->perf_instret);
   }
   if (trace_fp) fclose(trace_fp);
 
