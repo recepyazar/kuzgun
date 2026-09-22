@@ -75,6 +75,7 @@ docs/           architecture notes
 make sim                 # 2-wide build -> build/obj_2W/Vkz_soc
 make sim CFG=4W          # 4-wide build
 make bp                  # standalone TAGE-SC-L harness
+make bp_ref              # reference CBP-2016 TAGE-SC-L driver
 
 # riscv-tests (clang-built)
 scripts/build_isa_tests.sh <riscv-tests> build/isa

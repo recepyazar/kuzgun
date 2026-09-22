@@ -2,3 +2,5 @@ build/
 build_*/
 *.log
 !docs/linux_boot.log
+tools/bp_ref/bp_ref
+sw/linux/init
