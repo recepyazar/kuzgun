@@ -39,7 +39,8 @@ module kz_soc
   //   +no-l2 +no-nb +no-pf   chicken bits, see mem_cfg_t
   //   +pf-dist=N  prefetch distance in lines (1..15)
   //   +no-inb     blocking I$ (one refill at a time, no I-prefetch)
-  //   +no-ipf     no I$ next-line prefetch
+  //   +no-ipf     no I$ prefetch at all
+  //   +fdip       enable the fetch-directed (BTB run-ahead) I$ prefetcher
   logic [15:0] mem_lat;
   logic [7:0]  mem_ii;
   mem_cfg_t    mem_cfg;
@@ -57,6 +58,7 @@ module kz_soc
     if ($value$plusargs("pf-dist=%d", v)) mem_cfg.pf_dist = 4'(v);
     if ($test$plusargs("no-inb")) mem_cfg.inb_off = 1'b1;
     if ($test$plusargs("no-ipf")) mem_cfg.ipf_off = 1'b1;
+    if ($test$plusargs("fdip")) mem_cfg.fdip_on = 1'b1;
   end
 
 

@@ -94,32 +94,32 @@ Boot HART MEDELEG         : 0x000000000000b109
 [    0.000000] riscv-intc: 64 local interrupts mapped
 [    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x1d854df40, max_idle_ns: 3526361616960 ns
 [    0.000003] sched_clock: 64 bits at 1000kHz, resolution 1000ns, wraps every 2199023255500ns
-[    0.001060] Console: colour dummy device 80x25
-[    0.001365] printk: console [hvc0] enabled
-[    0.001365] printk: console [hvc0] enabled
-[    0.001812] printk: bootconsole [sbi0] disabled
-[    0.001812] printk: bootconsole [sbi0] disabled
-[    0.002376] Calibrating delay loop (skipped), value calculated using timer frequency.. 2.00 BogoMIPS (lpj=10000)
-[    0.002928] pid_max: default: 4096 minimum: 301
-[    0.003420] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
-[    0.003896] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
-[    0.008923] ASID allocator using 16 bits (65536 entries)
-[    0.009973] EFI services will not be available.
-[    0.011337] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
-[    0.080801] cpu0: Ratio of byte access time to unaligned word access is 0.01, unaligned accesses are slow
-[    0.085810] clocksource: Switched to clocksource riscv_clocksource
-[    0.097891] workingset: timestamp_bits=62 max_order=16 bucket_order=0
-[    0.193613] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
-[    0.198812] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 0, base_baud = 230400) is a 16550A
-[    0.200849] clk: Disabling unused clocks
-[    0.207100] Freeing unused kernel image (initmem) memory: 196K
-[    0.207503] Kernel memory protection not selected by kernel config.
-[    0.207879] Run /init as init process
-[    0.208091]   with arguments:
-[    0.208263]     /init
-[    0.208408]   with environment:
-[    0.208588]     HOME=/
-[    0.208738]     TERM=linux
+[    0.001049] Console: colour dummy device 80x25
+[    0.001353] printk: console [hvc0] enabled
+[    0.001353] printk: console [hvc0] enabled
+[    0.001801] printk: bootconsole [sbi0] disabled
+[    0.001801] printk: bootconsole [sbi0] disabled
+[    0.002361] Calibrating delay loop (skipped), value calculated using timer frequency.. 2.00 BogoMIPS (lpj=10000)
+[    0.002913] pid_max: default: 4096 minimum: 301
+[    0.003402] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.003878] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.008855] ASID allocator using 16 bits (65536 entries)
+[    0.009903] EFI services will not be available.
+[    0.011244] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
+[    0.080795] cpu0: Ratio of byte access time to unaligned word access is 0.01, unaligned accesses are slow
+[    0.085771] clocksource: Switched to clocksource riscv_clocksource
+[    0.097785] workingset: timestamp_bits=62 max_order=16 bucket_order=0
+[    0.193431] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+[    0.198607] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 0, base_baud = 230400) is a 16550A
+[    0.200614] clk: Disabling unused clocks
+[    0.206836] Freeing unused kernel image (initmem) memory: 196K
+[    0.207235] Kernel memory protection not selected by kernel config.
+[    0.207607] Run /init as init process
+[    0.207819]   with arguments:
+[    0.207991]     /init
+[    0.208135]   with environment:
+[    0.208315]     HOME=/
+[    0.208464]     TERM=linux
 
 [init] Hello from user space on Kuzgun (RV64GC OoO)!
 processor	: 0
@@ -132,13 +132,13 @@ mimpid		: 0x0
 
 [init] sum of primes < 2000 = 277050 (expected 277050)
 [init] done, powering off
-[    0.428722] reboot: Power down
+[    0.428681] reboot: Power down
 [kuzgun] build_linux/work_b/fw_payload.elf: PASS
-[kuzgun] cycles=54168051 instret=52485484 IPC=0.969
-[kuzgun] cond branches=5976655 mispredicts=29477 accuracy=99.507% MPKI=0.562
-[kuzgun] indirect/ret=3293542 mispredicts=7917 decode-redirects=478306
-[kuzgun] I$: misses=62876 (MPKI 1.20) fetch-stall cycles=1206115 (2.2%) | next-line prefetch issued=130340 useful=60719 (46.6%) late=9110
-[kuzgun] D$: loads=10722380 miss=50170 (0.47%, MPKI 0.96) merged=50579 st-miss=43945 ptw-miss=342 writebacks=242941 mshr-full cycles=0
-[kuzgun] LSU: M-stage miss-stall cycles=148515 lmq-full cycles=16075 | ROB no-commit=19439193 (35.9%), mem op at head=7308441 (13.5%)
-[kuzgun] L2: reads=501763 miss=189516 (37.77%) merged=0 writes=242941 write-miss=129
-[kuzgun] DRAM: reads=189516 writes=154035 | prefetch issued=212620 useful=167213 (78.6%) late=29031
+[kuzgun] cycles=54148722 instret=52521815 IPC=0.970
+[kuzgun] cond branches=5982357 mispredicts=29438 accuracy=99.508% MPKI=0.560
+[kuzgun] indirect/ret=3297810 mispredicts=7890 decode-redirects=479164
+[kuzgun] I$: misses=61841 (MPKI 1.18) fetch-stall cycles=1121206 (2.1%) | next-line prefetch issued=131875 useful=64272 (48.7%) late=6662
+[kuzgun] D$: loads=10730211 miss=50200 (0.47%, MPKI 0.96) merged=50631 st-miss=43964 ptw-miss=337 writebacks=242957 mshr-full cycles=0
+[kuzgun] LSU: M-stage miss-stall cycles=148780 lmq-full cycles=16263 | ROB no-commit=19394601 (35.8%), mem op at head=7307855 (13.5%)
+[kuzgun] L2: reads=502287 miss=189578 (37.74%) merged=0 writes=242957 write-miss=131
+[kuzgun] DRAM: reads=189578 writes=154063 | prefetch issued=212616 useful=167202 (78.6%) late=29023

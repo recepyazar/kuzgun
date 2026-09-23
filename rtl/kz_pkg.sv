@@ -438,8 +438,9 @@ package kz_pkg;
   localparam int DC_MSHR    = 16;              // D$ outstanding line misses
   localparam int DC_LMQ     = MEMQ_SIZE / 2;   // parked load misses (non-blocking loads)
   localparam int DC_PF_ENT  = 16;              // stride prefetcher table entries
-  localparam int IC_MSHR    = 4;               // I$ outstanding line fills
+  localparam int IC_MSHR    = 8;               // I$ outstanding line fills
   localparam int IC_PF_DEG  = 2;               // I$ next-line prefetch degree
+  localparam int IC_RA_BYTES = 512;            // fetch-directed prefetch: max run-ahead
 
   // Simulation statistics (DPI kz_stat, names in tb/tb_main.cpp)
   localparam int ST_IC_ACC      = 0;   // I$ fetch-block lookups that delivered
@@ -469,9 +470,10 @@ package kz_pkg;
   localparam int ST_IPF_ISSUE   = 24;  // I$ prefetches sent
   localparam int ST_IPF_USEFUL  = 25;  // first fetch hit on a prefetched I$ line
   localparam int ST_IPF_LATE    = 26;  // fetch miss merged into an in-flight I$ prefetch
+  localparam int ST_FDIP_Q      = 27;  // lines queued by the fetch-directed prefetcher
 
   // Run-time "chicken bits" for the memory hierarchy (simulator plusargs
-  // +no-l2 +no-nb +no-pf +pf-dist=N +no-inb +no-ipf), so one build covers every
+  // +no-l2 +no-nb +no-pf +pf-dist=N +no-inb +no-ipf +fdip), so one build covers every
   // ablation point.
   typedef struct packed {
     logic l2_off;      // bypass the L2 (L1s talk to DRAM directly)
@@ -479,7 +481,8 @@ package kz_pkg;
     logic pf_off;      // D$ prefetcher disabled
     logic [3:0] pf_dist; // prefetch distance in lines (+pf-dist=, default 8)
     logic inb_off;     // blocking I$: one refill at a time, no I-prefetch
-    logic ipf_off;     // I$ next-line prefetcher disabled
+    logic ipf_off;     // all I$ prefetching disabled
+    logic fdip_on;     // fetch-directed (BTB run-ahead) I-prefetch enabled (+fdip)
   } mem_cfg_t;
 
   // Uncached IO port (dword-aligned address, byte lanes)

@@ -52,14 +52,15 @@ extern "C" void kz_stat(int id, int n) { if (id >= 0 && id < 64) st[id] += (uint
 enum { IC_ACC, IC_MISS, IC_STALL, DC_LD, DC_LD_MISS, DC_LD_MERGE, DC_ST_MISS, DC_PTW_MISS, DC_WB,
        LSU_MSTALL, LMQ_FULL, ROB_MEM, ROB_STALL, L2_RD, L2_RD_MISS, L2_WR, L2_WR_MISS, DRAM_RD,
        DRAM_WR, PF_ISSUE, PF_USEFUL, PF_LATE, DC_MSHR_FULL, L2_RD_MERGE, IPF_ISSUE, IPF_USEFUL,
-       IPF_LATE };
+       IPF_LATE, FDIP_Q };
 static void print_mem_stats(uint64_t inst, uint64_t cycles) {
   auto mpki = [&](uint64_t x) { return inst ? 1000.0 * x / inst : 0.0; };
   auto pct = [](uint64_t a, uint64_t b) { return b ? 100.0 * a / b : 0.0; };
-  printf("[kuzgun] I$: misses=%llu (MPKI %.2f) fetch-stall cycles=%llu (%.1f%%) | next-line prefetch "
+  printf("[kuzgun] I$: misses=%llu (MPKI %.2f) fetch-stall cycles=%llu (%.1f%%) | prefetch "
          "issued=%llu useful=%llu (%.1f%%) late=%llu\n", (unsigned long long)st[IC_MISS], mpki(st[IC_MISS]),
          (unsigned long long)st[IC_STALL], pct(st[IC_STALL], cycles), (unsigned long long)st[IPF_ISSUE],
          (unsigned long long)st[IPF_USEFUL], pct(st[IPF_USEFUL], st[IPF_ISSUE]), (unsigned long long)st[IPF_LATE]);
+  if (st[FDIP_Q]) printf("[kuzgun] I$: fetch-directed prefetcher queued %llu lines\n", (unsigned long long)st[FDIP_Q]);
   printf("[kuzgun] D$: loads=%llu miss=%llu (%.2f%%, MPKI %.2f) merged=%llu st-miss=%llu ptw-miss=%llu "
          "writebacks=%llu mshr-full cycles=%llu\n",
          (unsigned long long)st[DC_LD], (unsigned long long)st[DC_LD_MISS], pct(st[DC_LD_MISS], st[DC_LD]),

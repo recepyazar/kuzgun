@@ -183,6 +183,7 @@ module kz_lsu
   kz_tlb #(.ENTRIES(16)) u_dtlb (
     .clk, .rst_n, .flush(tlb_flush),
     .l_vpn(va[38:12]), .l_hit(tlb_hit), .l_ppn(tlb_ppn), .l_perm(tlb_perm),
+    .l2_vpn('0), .l2_hit(), .l2_ppn(), .l2_perm(),
     .f_valid(ptw_rsp.valid && ptw_rsp.is_d && !ptw_rsp.pf && !ptw_rsp.af), .f(ptw_rsp)
   );
 

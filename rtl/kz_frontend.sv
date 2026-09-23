@@ -11,6 +11,10 @@
 // started on a wrong path never delays the miss of the correct path (it just
 // completes in the background and installs its line), and a tagged next-line
 // prefetcher (degree IC_PF_DEG, within the 4 KiB page) runs ahead of fetch.
+// An optional fetch-directed prefetcher (FDIP, +fdip) walks the BTB-predicted
+// path up to IC_RA_BYTES ahead of fetch, one fetch block per cycle (second
+// BTB and ITLB read port), and queues every line on that path that is not in
+// the I$; it keeps working while fetch waits for a miss.
 // A fill is also forwarded straight to fetch in the cycle it arrives.
 // mem_cfg.inb_off restores the blocking I$ (one fill at a time, no prefetch).
 // ============================================================================
@@ -76,12 +80,22 @@ module kz_frontend
   logic        tlb_hit;
   logic [43:0] tlb_ppn;
   logic [7:0]  tlb_perm;
+  // fetch-directed prefetch (run-ahead) state
+  localparam int RA_MAX = IC_RA_BYTES / FETCH_BYTES;
+  logic        ra_v, ra_lv;
+  logic [63:0] ra_pc;
+  logic [7:0]  ra_n;              // fetch blocks ahead of fpc
+  logic [49:0] ra_last;           // last line looked at
+  logic        ra_tlb_hit;
+  logic [43:0] ra_tlb_ppn;
+  logic [7:0]  ra_tlb_perm;
   logic        xlat;
   assign xlat = csr.sv39 && (csr.priv != PRIV_M);
 
   kz_tlb #(.ENTRIES(8)) u_itlb (
     .clk, .rst_n, .flush(tlb_flush),
     .l_vpn(fpc[38:12]), .l_hit(tlb_hit), .l_ppn(tlb_ppn), .l_perm(tlb_perm),
+    .l2_vpn(ra_pc[38:12]), .l2_hit(ra_tlb_hit), .l2_ppn(ra_tlb_ppn), .l2_perm(ra_tlb_perm),
     .f_valid(ptw_rsp.valid && !ptw_rsp.is_d && !ptw_rsp.pf && !ptw_rsp.af), .f(ptw_rsp)
   );
 
@@ -104,10 +118,10 @@ module kz_frontend
   logic         im_pf   [IC_MSHR];     // allocated by the prefetcher
   logic         im_drop [IC_MSHR];     // fence.i while in flight: do not install
   // next-line prefetch queue
-  localparam int IPQ = 4;
+  localparam int IPQ = 8;
   logic [49:0]  ipq_line [IPQ];
-  logic [1:0]   ipq_head, ipq_tail;
-  logic [2:0]   ipq_cnt;
+  logic [2:0]   ipq_head, ipq_tail;
+  logic [3:0]   ipq_cnt;
 
   // --------------------------------------------------------------------------
   // BTB: 2-way set-associative, indexed by fetch block.  Each way holds one
@@ -143,6 +157,24 @@ module kz_frontend
            (!btb_cond[bi][w] || btb_ctr[bi][w][1]);
       if (tk && (!b_taken || btb_slot[bi][w] < b_slot)) begin
         b_taken = 1'b1; b_slot = btb_slot[bi][w]; b_tgt = btb_tgt[bi][w];
+      end
+    end
+  end
+
+  // second BTB read: the run-ahead pointer (one fetch block per cycle)
+  logic               ra_taken;
+  logic [FSLOT_W-1:0] ra_slot;
+  logic [63:0]        ra_tgt;
+  logic [BW-1:0]      rbi;
+  assign rbi = btb_idx(ra_pc);
+  always_comb begin
+    ra_taken = 1'b0; ra_slot = '1; ra_tgt = '0;
+    for (int w = 0; w < BWAYS; w++) begin
+      logic tk;
+      tk = btb_v[rbi][w] && (btb_tag[rbi][w] == btb_tg(ra_pc)) && (btb_slot[rbi][w] >= slot_of(ra_pc)) &&
+           (!btb_cond[rbi][w] || btb_ctr[rbi][w][1]);
+      if (tk && (!ra_taken || btb_slot[rbi][w] < ra_slot)) begin
+        ra_taken = 1'b1; ra_slot = btb_slot[rbi][w]; ra_tgt = btb_tgt[rbi][w];
       end
     end
   end
@@ -342,6 +374,36 @@ module kz_frontend
     end
   end
 
+  // fetch-directed prefetch: translate the run-ahead block and decide
+  logic        fdip_en;
+  assign fdip_en = ipf_en && mem_cfg.fdip_on;
+  logic [55:0] ra_pa;
+  logic        ra_ok;             // translated, executable, cacheable
+  logic        ra_arr, ra_mh, ra_need, ra_step;
+  logic [49:0] ra_line;
+  always_comb begin
+    ra_ok = 1'b1;
+    ra_pa = ra_pc[55:0];
+    if (xlat) begin
+      ra_pa = {ra_tlb_ppn, ra_pc[11:0]};
+      if (ra_pc[63:39] != {25{ra_pc[38]}} || !ra_tlb_hit) ra_ok = 1'b0;
+      else if (!ra_tlb_perm[0] || !ra_tlb_perm[3] || !ra_tlb_perm[6] ||
+               (csr.priv == PRIV_U && !ra_tlb_perm[4]) || (csr.priv == PRIV_S && ra_tlb_perm[4])) ra_ok = 1'b0;
+    end
+    if (!(is_dram({8'd0, ra_pa}) || is_brom({8'd0, ra_pa}))) ra_ok = 1'b0;
+    ra_line = ra_pa[55:6];
+    ra_arr = 1'b0; ra_mh = 1'b0;
+    for (int w = 0; w < IC_WAYS; w++)
+      if (ic_valid[ra_line[5:0]][w] && ic_tag[ra_line[5:0]][w] == ra_line[49:6]) ra_arr = 1'b1;
+    for (int i = 0; i < IC_MSHR; i++)
+      if (im_st[i] != I_FREE && !im_drop[i] && im_line[i] == ra_line) ra_mh = 1'b1;
+    ra_need = !(ra_lv && ra_last == ra_line) && !ra_arr && !ra_mh;
+    // advance one block per cycle while ahead of fetch is below the limit;
+    // wait for queue room (leave space for the next-line candidates)
+    ra_step = fdip_en && ra_v && ra_ok && ra_n < 8'(RA_MAX) && !redirect.valid && !ic_flush &&
+              !(ra_need && ipq_cnt > 4'(IPQ - IC_PF_DEG - 1));
+  end
+
   logic [IMW-1:0] rq_i;
   logic           rq_v;
   always_comb begin
@@ -365,6 +427,7 @@ module kz_frontend
       pf_v <= 1'b0; pf_vpn <= '0; pf_cause <= '0;
       for (int i = 0; i < IC_MSHR; i++) begin im_st[i] <= I_FREE; im_line[i] <= '0; im_pf[i] <= 1'b0; im_drop[i] <= 1'b0; end
       ipq_head <= '0; ipq_tail <= '0; ipq_cnt <= '0;
+      ra_v <= 1'b1; ra_pc <= RESET_PC; ra_n <= '0; ra_lv <= 1'b0; ra_last <= '0;
       for (int s = 0; s < IC_SETS; s++) begin
         ic_rr[s] <= '0;
         for (int w = 0; w < IC_WAYS; w++) begin
@@ -449,13 +512,31 @@ module kz_frontend
       if (d_late) im_pf[d_mi] <= 1'b0;
       // prefetch queue (new candidates are dropped when it is full)
       begin
-        logic [2:0] cnt;
-        logic [1:0] hd, tl;
+        logic [3:0] cnt;
+        logic [2:0] hd, tl;
         cnt = ipq_cnt; hd = ipq_head; tl = ipq_tail;
         if (pq_pop) begin hd = hd + 1'b1; cnt = cnt - 1'b1; end
+        if (ra_step && ra_need) begin ipq_line[tl] <= ra_line; tl = tl + 1'b1; cnt = cnt + 1'b1; end
         for (int k = 0; k < IC_PF_DEG; k++)
-          if (pc_v[k] && cnt != 3'(IPQ)) begin ipq_line[tl] <= pc_l[k]; tl = tl + 1'b1; cnt = cnt + 1'b1; end
+          if (pc_v[k] && cnt != 4'(IPQ)) begin ipq_line[tl] <= pc_l[k]; tl = tl + 1'b1; cnt = cnt + 1'b1; end
         ipq_head <= hd; ipq_tail <= tl; ipq_cnt <= cnt;
+      end
+      // run-ahead pointer
+      if (redirect.valid) begin
+        ra_v <= 1'b1; ra_pc <= redirect.pc; ra_n <= '0; ra_lv <= 1'b0;
+      end else begin
+        logic [7:0] n;
+        n = ra_n;
+        if (ra_step) begin
+          ra_pc   <= ra_taken ? ra_tgt : ((ra_pc & ~64'(FETCH_BYTES - 1)) + 64'(FETCH_BYTES));
+          ra_last <= ra_line; ra_lv <= 1'b1;
+          n = n + 1'b1;
+        end
+        if (do_fetch) begin
+          if (n == 0) begin ra_pc <= next_fpc; ra_lv <= 1'b0; end   // fetch caught up (not run ahead)
+          else n = n - 1'b1;
+        end
+        ra_n <= n;
       end
       if (ic_flush) begin
         for (int s = 0; s < IC_SETS; s++) for (int w = 0; w < IC_WAYS; w++) ic_valid[s][w] <= 1'b0;
@@ -500,6 +581,7 @@ module kz_frontend
     if (pq_alloc) kz_stat(ST_IPF_ISSUE, 1);
     if (tag_hit_pf) kz_stat(ST_IPF_USEFUL, 1);
     if (d_late) kz_stat(ST_IPF_LATE, 1);
+    if (ra_step && ra_need) kz_stat(ST_FDIP_Q, 1);
   end
 `endif
 endmodule

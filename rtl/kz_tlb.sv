@@ -13,6 +13,11 @@ module kz_tlb
   output logic        l_hit,
   output logic [43:0] l_ppn,      // already merged with vpn for superpages
   output logic [7:0]  l_perm,     // {D,A,G,U,X,W,R,V}
+  // second lookup port (I-side run-ahead prefetcher; tie off when unused)
+  input  logic [26:0] l2_vpn,
+  output logic        l2_hit,
+  output logic [43:0] l2_ppn,
+  output logic [7:0]  l2_perm,
   // fill (from the page-table walker; caller qualifies f_valid)
   input  logic        f_valid,
   input  ptw_rsp_t    f
@@ -24,27 +29,31 @@ module kz_tlb
   logic [7:0]        perm  [ENTRIES];
   logic [$clog2(ENTRIES)-1:0] repl;
 
-  always_comb begin
-    l_hit  = 1'b0;
-    l_ppn  = '0;
-    l_perm = '0;
+  function automatic void lookup(input logic [26:0] q, output logic hit, output logic [43:0] pp,
+                                 output logic [7:0] pm);
+    hit = 1'b0; pp = '0; pm = '0;
     for (int i = 0; i < ENTRIES; i++) begin
       logic m;
       unique case (lvl[i])
-        2'd2:    m = (vpn[i][26:18] == l_vpn[26:18]);
-        2'd1:    m = (vpn[i][26:9]  == l_vpn[26:9]);
-        default: m = (vpn[i]        == l_vpn);
+        2'd2:    m = (vpn[i][26:18] == q[26:18]);
+        2'd1:    m = (vpn[i][26:9]  == q[26:9]);
+        default: m = (vpn[i]        == q);
       endcase
       if (v[i] && m) begin
-        l_hit  = 1'b1;
-        l_perm = perm[i];
+        hit = 1'b1;
+        pm  = perm[i];
         unique case (lvl[i])
-          2'd2:    l_ppn = {ppn[i][43:18], l_vpn[17:0]};
-          2'd1:    l_ppn = {ppn[i][43:9],  l_vpn[8:0]};
-          default: l_ppn = ppn[i];
+          2'd2:    pp = {ppn[i][43:18], q[17:0]};
+          2'd1:    pp = {ppn[i][43:9],  q[8:0]};
+          default: pp = ppn[i];
         endcase
       end
     end
+  endfunction
+
+  always_comb begin
+    lookup(l_vpn, l_hit, l_ppn, l_perm);
+    lookup(l2_vpn, l2_hit, l2_ppn, l2_perm);
   end
 
   always_ff @(posedge clk or negedge rst_n) begin

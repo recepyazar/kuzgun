@@ -9,8 +9,8 @@ virtual memory and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.
 * Widths are parameterized: 1-, 2- and 4-wide presets (`CFG=1W|2W|4W`)
 * Unified int/FP physical register file, 64-entry ROB (2W), early wakeup,
   full bypass network
-* Memory hierarchy: non-blocking 16 KiB I$ (4 fills in flight, next-line
-  prefetch) + non-blocking 16 KiB D$ (16 MSHRs, hit-under-miss /
+* Memory hierarchy: non-blocking 16 KiB I$ (8 fills in flight, next-line
+  prefetch, optional fetch-directed prefetch) + non-blocking 16 KiB D$ (16 MSHRs, hit-under-miss /
   miss-under-miss, stride prefetcher) + 256 KiB shared non-blocking L2, in
   front of a 100-cycle DRAM model; every feature can be switched off at run
   time for ablation studies
@@ -104,10 +104,18 @@ prefetcher on top:
   |---|---|---|---|---|
   | blocking (`+no-inb`)                | 55.5 M | 0.951 | 1.67 | 4.1 % |
   | non-blocking, no prefetch (`+no-ipf`) | 54.4 M | 0.958 | 1.68 | 3.8 % |
-  | non-blocking + next-line prefetch   | **54.2 M** | **0.969** | 1.20 | 2.2 % |
+  | non-blocking + next-line prefetch   | **54.1 M** | **0.970** | 1.18 | 2.1 % |
 
   Most of the gain comes from the prefetcher; being able to start the
   correct-path miss while a wrong-path fill is still in flight gives the rest.
+* A **fetch-directed I-prefetcher** (`+fdip`: a run-ahead pointer that
+  follows the BTB-predicted path up to 512 B ahead of fetch) was measured and
+  left off by default.  On the Linux boot it lowers I$ MPKI from 1.18 to 0.91
+  and fetch-stall cycles from 2.1 % to 1.6 %, but total cycles by only 0.07 %
+  (54.15 M → 54.11 M) while adding 5 % DRAM reads: the remaining fetch stalls
+  mostly overlap backend stalls or happen on wrong paths.  Walking a whole
+  line per cycle or running 1 KiB ahead did not help (1 KiB was worse from
+  cache pollution).  It is kept for experiments with larger code footprints.
 * `scripts/memsweep.sh` reproduces these tables; every run prints I$/D$/L2/
   DRAM/prefetch statistics.
 
@@ -201,6 +209,7 @@ scripts/regress.sh 2W
 +no-l2 +no-nb +no-pf disable the L2 / non-blocking loads / D$ prefetcher
 +pf-dist=<N>         prefetch distance (default 8 lines)
 +no-inb +no-ipf      blocking I$ (one fill, no I-prefetch) / no I-prefetch
++fdip                enable the fetch-directed (BTB run-ahead) I-prefetcher
 +cosim-counters      cycle/mcycle read as instret (Spike behaviour) for co-simulation
 ```
 
@@ -225,7 +234,7 @@ build/obj_2W/Vkz_soc +elf=build_linux/work/fw_payload.elf +dtb=sw/linux/kuzgun.d
 ```
 Result on the 2W core with the default memory system (100-cycle DRAM):
 OpenSBI → Linux 6.6 → `/init` in user space → power-off through SBI SRST in
-54.2 M cycles (52.5 M instructions, IPC 0.97, conditional-branch accuracy
+54.1 M cycles (52.5 M instructions, IPC 0.97, conditional-branch accuracy
 99.51 %, MPKI 0.56); full log with cache statistics in
 [docs/linux_boot.log](docs/linux_boot.log).  The console is
 `hvc0` (SBI); the 16550 is also probed as `ttyS0` but has no interrupt line.
