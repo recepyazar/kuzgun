@@ -58,7 +58,7 @@ module kz_core
   end
 
   kz_frontend u_fe (
-    .clk, .rst_n,
+    .clk, .rst_n, .mem_cfg,
     .redirect(f_redirect), .ic_flush(ic_flush), .tlb_flush(tlb_flush), .csr(csr),
     .ptw_req(ptw_i_req), .ptw_rsp(ptw_rsp),
     .mem_req(ic_req), .mem_rsp(ic_rsp),

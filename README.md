@@ -9,10 +9,11 @@ virtual memory and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.
 * Widths are parameterized: 1-, 2- and 4-wide presets (`CFG=1W|2W|4W`)
 * Unified int/FP physical register file, 64-entry ROB (2W), early wakeup,
   full bypass network
-* Memory hierarchy: 16 KiB I$ + non-blocking 16 KiB D$ (16 MSHRs,
-  hit-under-miss / miss-under-miss, stride prefetcher) + 256 KiB shared
-  non-blocking L2, in front of a 100-cycle DRAM model; every feature can be
-  switched off at run time for ablation studies
+* Memory hierarchy: non-blocking 16 KiB I$ (4 fills in flight, next-line
+  prefetch) + non-blocking 16 KiB D$ (16 MSHRs, hit-under-miss /
+  miss-under-miss, stride prefetcher) + 256 KiB shared non-blocking L2, in
+  front of a 100-cycle DRAM model; every feature can be switched off at run
+  time for ablation studies
 * FPU: OpenHW/PULP [CVFPU (fpnew)](https://github.com/openhwgroup/cvfpu),
   vendored in `third_party/cvfpu`
 * Verified commit-for-commit against Spike on riscv-tests
@@ -27,24 +28,24 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the microarchitecture.
 | riscv-tests rv64ui/um/ua/uf/ud/uc/uzba/uzbb/uzbs/mi/si, physical + virtual (302 tests) | 299 commit-for-commit identical to Spike; 3 benign differences (`marchid`=0 vs Spike's 5; a spurious SC failure in Spike in `lrsc` p/v) |
 | riscv-tests benchmarks + CoreMark | all pass (CoreMark CRCs match the reference values; CoreMark's own "Errors detected" line only reflects its ≥10 s rule for official runs) |
 | riscv-tests benchmarks + CoreMark (`rv64gc` and `rv64gc_zba_zbb_zbs` builds) and the memory microbenchmarks | all pass; commit logs identical to Spike from the first to the last instruction (run with `+cosim-counters`) |
-| ISA tests with the L2, non-blocking loads and prefetcher switched off | same 299 / 302 result |
+| ISA tests with every memory-hierarchy feature switched off (`+no-l2 +no-nb +no-pf +no-inb`) | same 299 / 302 result |
 | OpenSBI 1.5.1 + Linux 6.6 (`CONFIG_RISCV_ISA_ZBB=y`) | boots to user space `/init`, powers off via SBI SRST; `/proc/cpuinfo` shows `zba_zbb_zbs` and the kernel's Zbb string routines run on the core |
 
 `ma_data` traps on misaligned accesses exactly like Spike does without
 misaligned support; some `-v-` tests built with clang fail identically on
 Spike and on Kuzgun (test-environment issue, not a core issue).
 
-### Performance (IPC, default memory system: 100-cycle DRAM, L2, non-blocking D$, prefetcher)
+### Performance (IPC, default memory system: 100-cycle DRAM, L2, non-blocking I$ and D$, prefetchers)
 | Benchmark | 1W | 2W | 4W |
 |---|---|---|---|
-| CoreMark   | 0.91 | 1.45 | 1.80 |
-| Dhrystone  | 0.92 | 1.39 | 1.47 |
-| multiply   | 0.92 | 1.68 | 2.36 |
-| qsort      | 0.77 | 1.12 | 1.31 |
-| spmv       | 0.67 | 0.85 | 0.89 |
-| median     | 0.58 | 0.74 | 0.80 |
+| CoreMark   | 0.91 | 1.46 | 1.82 |
+| Dhrystone  | 0.93 | 1.42 | 1.50 |
+| multiply   | 0.94 | 1.76 | 2.52 |
+| qsort      | 0.78 | 1.13 | 1.32 |
+| spmv       | 0.68 | 0.86 | 0.91 |
+| median     | 0.63 | 0.82 | 0.89 |
 
-2W CoreMark ≈ 3.56 CoreMark/MHz with `rv64gc`, **≈ 3.83 CoreMark/MHz with
+2W CoreMark ≈ 3.57 CoreMark/MHz with `rv64gc`, **≈ 3.84 CoreMark/MHz with
 `rv64gcb`** (cycle count from `rdcycle`, 3 iterations).  Earlier versions of
 this table used an idealised 14-cycle memory without an L2.
 
@@ -65,33 +66,48 @@ CoreMark and Dhrystone are cache resident (CoreMark performs 205 DRAM reads
 in total), so they barely notice.
 
 **Ablation** (2W, 100-cycle DRAM, 16 B/cycle).  Speed-up over the original
-memory system; *kernel* rows time only the measured loop of
-`sw/membench/membench.c`, the others the whole program.  Each feature is
-switched on alone, then L2 + non-blocking loads, then everything:
+memory system (blocking I$ and D$, no L2, no prefetch); *kernel* rows time
+only the measured loop of `sw/membench/membench.c`, the others the whole
+program.  L2, NB (non-blocking loads) and PF (D$ prefetcher) are switched on
+one at a time, then all three, then the non-blocking I$ with its next-line
+prefetcher on top:
 
-| Program | Metric | L2 | NB | PF | L2+NB | All | IPC before → after |
+| Program | Metric | L2 | NB | PF | D side (all three) | + I$ | IPC before → after |
 |---|---|---|---|---|---|---|---|
-| CoreMark   | program | 1.00× | 1.00× | 1.00× | 1.00× | 1.00× | 1.44 → 1.45 |
-| memcpy     | program | 1.33× | 1.10× | 1.60× | 1.34× | **1.62×** | 0.75 → 1.22 |
-| rsort      | program | 1.21× | 1.01× | 1.12× | 1.21× | **1.33×** | 0.78 → 1.03 |
-| spmv       | program | 1.30× | 1.14× | 1.59× | 1.47× | **1.99×** | 0.43 → 0.85 |
-| vvadd      | program | 0.97× | 1.02× | 1.49× | 0.99× | **1.49×** | 0.49 → 0.73 |
-| median     | program | 0.98× | 1.01× | 1.28× | 0.99× | **1.28×** | 0.58 → 0.74 |
-| qsort      | program | 1.00× | 1.00× | 1.10× | 1.00× | 1.10× | 1.02 → 1.12 |
-| stream triad, 96 KiB (L2 resident) | kernel | 3.05× | 1.62× | 4.05× | 3.45× | **4.28×** | |
-| stream triad, 3 MiB   | kernel | 0.96× | 1.66× | 4.24× | 1.60× | **4.36×** | |
-| sequential sum, 2 MiB | kernel | 0.95× | 1.98× | 7.38× | 1.88× | **7.69×** | |
+| CoreMark   | program | 1.00× | 1.00× | 1.00× | 1.00× | 1.01× | 1.44 → 1.46 |
+| Dhrystone  | program | 1.00× | 1.00× | 1.00× | 1.00× | 1.02× | 1.39 → 1.42 |
+| memcpy     | program | 1.33× | 1.10× | 1.60× | 1.62× | **1.63×** | 0.75 → 1.23 |
+| rsort      | program | 1.21× | 1.01× | 1.12× | 1.33× | **1.33×** | 0.78 → 1.04 |
+| spmv       | program | 1.30× | 1.13× | 1.58× | 1.99× | **2.01×** | 0.43 → 0.86 |
+| vvadd      | program | 0.97× | 1.02× | 1.49× | 1.49× | **1.73×** | 0.49 → 0.84 |
+| median     | program | 0.97× | 1.00× | 1.27× | 1.28× | **1.41×** | 0.58 → 0.82 |
+| towers     | program | 0.99× | 1.00× | 1.02× | 1.02× | **1.14×** | 0.72 → 0.82 |
+| qsort      | program | 1.00× | 1.00× | 1.10× | 1.10× | 1.11× | 1.02 → 1.13 |
+| multiply   | program | 0.99× | 1.00× | 1.04× | 1.04× | 1.09× | 1.61 → 1.76 |
+| stream triad, 96 KiB (L2 resident) | kernel | 3.05× | 1.62× | 4.05× | 4.28× | **4.29×** | |
+| stream triad, 3 MiB   | kernel | 0.96× | 1.66× | 4.24× | 4.36× | **4.36×** | |
+| sequential sum, 2 MiB | kernel | 0.95× | 1.98× | 7.38× | 7.69× | **7.69×** | |
 | pointer chase, 128 KiB | kernel | 6.62× | 1.00× | 1.00× | 6.62× | **6.62×** | |
 | pointer chase, 2 MiB   | kernel | 0.95× | 1.00× | 1.00× | 0.95× | 0.95× | |
-| random update (GUPS), 2 MiB | kernel | 1.00× | 1.34× | 1.73× | 1.36× | **1.82×** | |
+| random update (GUPS), 2 MiB | kernel | 1.00× | 1.34× | 1.73× | 1.82× | **1.82×** | |
 
-* The **prefetcher** is the largest single win for anything that walks
+* The **D$ prefetcher** is the largest single win for anything that walks
   arrays; **non-blocking loads** matter for independent random misses (GUPS)
   and when the prefetcher cannot keep up; the **L2** wins whenever the working
   set fits in 256 KiB and costs ~5 % (its tag lookup) on pure DRAM-latency
   chains that miss it (2 MiB pointer chase).
-* Linux boot: 55.5 M cycles, IPC 0.95 with the 100-cycle DRAM (0.94 with the
-  old 14-cycle model); 79 % of the prefetches are used.
+* The **non-blocking I$** matters where instruction misses are a visible
+  share of the run: short programs whose cold code misses dominate (vvadd,
+  median, towers) and Linux.  Linux boot, 2W:
+
+  | I$ | cycles | IPC | I$ MPKI | fetch-stall cycles |
+  |---|---|---|---|---|
+  | blocking (`+no-inb`)                | 55.5 M | 0.951 | 1.67 | 4.1 % |
+  | non-blocking, no prefetch (`+no-ipf`) | 54.4 M | 0.958 | 1.68 | 3.8 % |
+  | non-blocking + next-line prefetch   | **54.2 M** | **0.969** | 1.20 | 2.2 % |
+
+  Most of the gain comes from the prefetcher; being able to start the
+  correct-path miss while a wrong-path fill is still in flight gives the rest.
 * `scripts/memsweep.sh` reproduces these tables; every run prints I$/D$/L2/
   DRAM/prefetch statistics.
 
@@ -113,11 +129,11 @@ immediate-update setting (`make bp`), *Pipeline* is the full 2W core.
 
 | Workload | Reference | RTL ideal | Pipeline (2W) |
 |---|---|---|---|
-| CoreMark (189K br.) | 99.063 % | **99.097 %** | 99.098 % |
-| Dhrystone | 99.865 % | 99.863 % | 99.860 % |
-| median    | 89.015 % | 89.205 % | 89.21 % |
-| spmv      | 85.091 % | 85.298 % | 85.63 % |
-| qsort (random data) | 84.126 % | 84.020 % | 84.04 % |
+| CoreMark (189K br.) | 99.063 % | **99.097 %** | 99.089 % |
+| Dhrystone | 99.865 % | 99.863 % | 99.858 % |
+| median    | 89.015 % | 89.205 % | 88.91 % |
+| spmv      | 85.091 % | 85.298 % | 85.14 % |
+| qsort (random data) | 84.126 % | 84.020 % | 84.06 % |
 | Linux boot (6.0M br.) | – | – | 99.51 % |
 
 ## Directory layout
@@ -184,6 +200,7 @@ scripts/regress.sh 2W
 +mem-ii=<N>          cycles per 64 B DRAM transfer (default 4, i.e. 16 B/cycle)
 +no-l2 +no-nb +no-pf disable the L2 / non-blocking loads / D$ prefetcher
 +pf-dist=<N>         prefetch distance (default 8 lines)
++no-inb +no-ipf      blocking I$ (one fill, no I-prefetch) / no I-prefetch
 +cosim-counters      cycle/mcycle read as instret (Spike behaviour) for co-simulation
 ```
 
@@ -208,7 +225,7 @@ build/obj_2W/Vkz_soc +elf=build_linux/work/fw_payload.elf +dtb=sw/linux/kuzgun.d
 ```
 Result on the 2W core with the default memory system (100-cycle DRAM):
 OpenSBI → Linux 6.6 → `/init` in user space → power-off through SBI SRST in
-55.5 M cycles (52.7 M instructions, IPC 0.95, conditional-branch accuracy
+54.2 M cycles (52.5 M instructions, IPC 0.97, conditional-branch accuracy
 99.51 %, MPKI 0.56); full log with cache statistics in
 [docs/linux_boot.log](docs/linux_boot.log).  The console is
 `hvc0` (SBI); the 16550 is also probed as `ttyS0` but has no interrupt line.

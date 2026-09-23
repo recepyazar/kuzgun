@@ -77,8 +77,8 @@ when they write the PRF.  No speculative wakeup / replay is needed.
 ## Memory hierarchy
 
 ```
-            I$ 16 KiB 4-way (blocking, 1 refill)     D$ 16 KiB 4-way, 16 MSHRs
-                     \                                  /    + stride prefetcher
+  I$ 16 KiB 4-way, 4 fills in flight          D$ 16 KiB 4-way, 16 MSHRs
+     + next-line prefetcher \                          /    + stride prefetcher
                       \---- arbiter (round robin) ----/
                                      |
                      L2 256 KiB 8-way, 16 MSHRs, 10-cycle hit
@@ -90,6 +90,17 @@ when they write the PRF.  No speculative wakeup / replay is needed.
 `gnt` is high; reads return one response tagged with the request id, writes
 are posted.  Every level applies requests in acceptance order, which is what
 keeps a dirty-victim writeback ahead of a later read of the same line.
+
+**I$** (`kz_frontend.sv`): 16 KiB 4-way, physically indexed.  Fetch is in
+order, so a missing line always stalls fetch; what the I$ does in the
+background is what matters.  Up to four line fills can be in flight: a fill
+started on a wrong path keeps going and installs its line, but it no longer
+holds up the miss of the correct path.  A fill is forwarded to fetch in the
+cycle it arrives.  A tagged next-line prefetcher asks for the next two lines
+of the page on every demand miss, and for the line two ahead on the first
+fetch from a prefetched line; prefetches leave one fill slot free for demand
+misses.  `fence.i` invalidates the array and marks fills in flight so they
+are not installed.
 
 **D$** (`kz_dcache.sv`): physically indexed/tagged, write-back and
 write-allocate, tree-PLRU.  A miss allocates an MSHR, or matches the MSHR
@@ -128,7 +139,8 @@ L1 writeback while its read miss was outstanding, the newer array copy wins.
 
 **Run-time knobs** (simulator plusargs, like chicken bits in a real core):
 `+mem-lat=N`, `+mem-ii=N`, `+no-l2` (L1s talk to DRAM directly), `+no-nb`
-(blocking loads), `+no-pf`, `+pf-dist=N`.  The testbench prints cache,
+(blocking loads), `+no-pf`, `+pf-dist=N`, `+no-inb` (blocking I$: one fill
+at a time, no I-prefetch), `+no-ipf` (no I-prefetch).  The testbench prints cache,
 MSHR, LMQ, L2, DRAM and prefetch statistics at the end of every run.
 
 ### Privilege
@@ -211,8 +223,9 @@ its Zbb string-function alternatives (`CONFIG_RISCV_ISA_ZBB`).
 * Array lookups (I$, D$, BTB, TAGE tables, TLBs) are combinational reads of
   flop arrays; a physical implementation needs SRAMs and pipelined access
   (e.g. a 2-cycle TAGE).
-* Blocking I$ (one refill), no I-side prefetch; one memory port (one load or
-  store per cycle through A/M), one branch unit.
+* The I-prefetcher is next-line only (no fetch-directed run-ahead along the
+  BTB path); one memory port (one load or store per cycle through A/M), one
+  branch unit.
 * The DRAM model has a fixed latency and bandwidth (no banks, rows or
   refresh).
 * Misaligned loads/stores trap (OpenSBI emulates them for Linux).

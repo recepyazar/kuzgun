@@ -38,6 +38,8 @@ module kz_soc
   //   +mem-ii=N   cycles per 64 B DRAM transfer (default MEM_II)
   //   +no-l2 +no-nb +no-pf   chicken bits, see mem_cfg_t
   //   +pf-dist=N  prefetch distance in lines (1..15)
+  //   +no-inb     blocking I$ (one refill at a time, no I-prefetch)
+  //   +no-ipf     no I$ next-line prefetch
   logic [15:0] mem_lat;
   logic [7:0]  mem_ii;
   mem_cfg_t    mem_cfg;
@@ -53,6 +55,8 @@ module kz_soc
     if ($test$plusargs("no-pf")) mem_cfg.pf_off = 1'b1;
     mem_cfg.pf_dist = 4'd8;
     if ($value$plusargs("pf-dist=%d", v)) mem_cfg.pf_dist = 4'(v);
+    if ($test$plusargs("no-inb")) mem_cfg.inb_off = 1'b1;
+    if ($test$plusargs("no-ipf")) mem_cfg.ipf_off = 1'b1;
   end
 
 

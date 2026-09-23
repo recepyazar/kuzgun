@@ -6,6 +6,13 @@
 // One aligned FETCH_BYTES block is fetched per cycle.  The BTB (indexed by
 // block) steers fetch with zero bubbles.  The authoritative prediction happens
 // in the decode stage (TAGE-SC-L + RAS) which may redirect fetch.
+//
+// The I$ is non-blocking: IC_MSHR line fills can be outstanding, so a fill
+// started on a wrong path never delays the miss of the correct path (it just
+// completes in the background and installs its line), and a tagged next-line
+// prefetcher (degree IC_PF_DEG, within the 4 KiB page) runs ahead of fetch.
+// A fill is also forwarded straight to fetch in the cycle it arrives.
+// mem_cfg.inb_off restores the blocking I$ (one fill at a time, no prefetch).
 // ============================================================================
 module kz_frontend
   import kz_pkg::*;
@@ -14,6 +21,7 @@ module kz_frontend
 ) (
   input  logic          clk,
   input  logic          rst_n,
+  input  mem_cfg_t      mem_cfg,
   input  redirect_t     redirect,        // backend or decode
   input  logic          ic_flush,        // fence.i
   input  logic          tlb_flush,
@@ -86,10 +94,20 @@ module kz_frontend
   logic [63:0]  ic_data  [IC_SETS][IC_WAYS][8];
   logic [1:0]   ic_rr    [IC_SETS];
 
-  typedef enum logic [1:0] { R_IDLE, R_REQ, R_WAIT } rst_e;
-  rst_e        rf_st;
-  logic [55:0] rf_addr;
-  logic        rf_drop;
+  logic         ic_pfb   [IC_SETS][IC_WAYS];   // prefetched line, not yet fetched from
+
+  // I$ fills in flight (non-blocking)
+  localparam int IMW = $clog2(IC_MSHR);
+  typedef enum logic [1:0] { I_FREE, I_REQ, I_WAIT } ist_e;
+  ist_e         im_st   [IC_MSHR];
+  logic [49:0]  im_line [IC_MSHR];
+  logic         im_pf   [IC_MSHR];     // allocated by the prefetcher
+  logic         im_drop [IC_MSHR];     // fence.i while in flight: do not install
+  // next-line prefetch queue
+  localparam int IPQ = 4;
+  logic [49:0]  ipq_line [IPQ];
+  logic [1:0]   ipq_head, ipq_tail;
+  logic [2:0]   ipq_cnt;
 
   // --------------------------------------------------------------------------
   // BTB: 2-way set-associative, indexed by fetch block.  Each way holds one
@@ -136,8 +154,10 @@ module kz_frontend
   logic [55:0] pa;
   logic        f_pf, f_af, ptw_af_hit;
   logic        need_ptw;
-  logic        ic_hit;
+  logic        ic_hit, ic_arr_hit, ic_fill_hit;
   logic [1:0]  ic_way;
+  logic [IMW-1:0] fid;
+  assign fid = mem_rsp.rid[IMW-1:0];
   logic [FETCH_BYTES*8-1:0] fblk;
 
   assign va_bad = xlat && (fpc[63:39] != {25{fpc[38]}});
@@ -164,12 +184,18 @@ module kz_frontend
   assign f_af = !f_pf && !need_ptw && (ptw_af_hit || !(is_dram({8'd0, pa}) || is_brom({8'd0, pa})));
 
   always_comb begin
-    ic_hit = 1'b0;
+    ic_arr_hit = 1'b0;
     ic_way = '0;
     for (int w = 0; w < IC_WAYS; w++)
-      if (ic_valid[pa[11:6]][w] && ic_tag[pa[11:6]][w] == pa[55:12]) begin ic_hit = 1'b1; ic_way = 2'(w); end
-    for (int k = 0; k < NDW; k++)
-      fblk[k*64 +: 64] = ic_data[pa[11:6]][ic_way][3'(pa[5:3] & ~3'(NDW - 1)) + 3'(k)];
+      if (ic_valid[pa[11:6]][w] && ic_tag[pa[11:6]][w] == pa[55:12]) begin ic_arr_hit = 1'b1; ic_way = 2'(w); end
+    // the missing line arrives on the fill port this cycle: fetch from it directly
+    ic_fill_hit = mem_rsp.rvalid && im_st[fid] == I_WAIT && !im_drop[fid] && im_line[fid] == pa[55:6] && !ic_flush;
+    ic_hit = ic_arr_hit || ic_fill_hit;
+    for (int k = 0; k < NDW; k++) begin
+      logic [2:0] j;
+      j = 3'(pa[5:3] & ~3'(NDW - 1)) + 3'(k);
+      fblk[k*64 +: 64] = ic_arr_hit ? ic_data[pa[11:6]][ic_way][j] : mem_rsp.rdata[j*64 +: 64];
+    end
   end
 
   // pre-decode
@@ -260,14 +286,71 @@ module kz_frontend
   assign ptw_req.valid = !halted && need_ptw;
   assign ptw_req.vpn   = fpc[38:12];
 
-  // refill request
-  logic start_refill;
-  assign start_refill = !halted && !f_pf && !f_af && !need_ptw && !ic_hit && rf_st == R_IDLE;
+  // --------------------------------------------------------------------------
+  // I$ misses, fills and next-line prefetch
+  // --------------------------------------------------------------------------
+  logic f_want;                 // fetch needs the line at pa
+  assign f_want = !halted && !f_pf && !f_af && !need_ptw;
+  logic ipf_en;
+  assign ipf_en = !mem_cfg.ipf_off && !mem_cfg.inb_off;
+
+  logic           im_free_v, im_busy, d_mh;
+  logic [IMW-1:0] im_free_i, d_mi;
+  logic [IMW:0]   im_nfree;
+  logic [49:0]    pq_l;
+  logic           pq_arr, pq_mh;
   always_comb begin
+    im_free_v = 1'b0; im_free_i = '0; im_nfree = '0; im_busy = 1'b0;
+    d_mh = 1'b0; d_mi = '0; pq_mh = 1'b0;
+    pq_l = ipq_line[ipq_head];
+    for (int i = IC_MSHR - 1; i >= 0; i--) begin
+      if (im_st[i] == I_FREE) begin im_free_v = 1'b1; im_free_i = IMW'(i); im_nfree = im_nfree + 1'b1; end
+      else im_busy = 1'b1;
+      if (im_st[i] != I_FREE && !im_drop[i] && im_line[i] == pa[55:6]) begin d_mh = 1'b1; d_mi = IMW'(i); end
+      if (im_st[i] != I_FREE && !im_drop[i] && im_line[i] == pq_l) pq_mh = 1'b1;
+    end
+    pq_arr = 1'b0;
+    for (int w = 0; w < IC_WAYS; w++)
+      if (ic_valid[pq_l[5:0]][w] && ic_tag[pq_l[5:0]][w] == pq_l[49:6]) pq_arr = 1'b1;
+  end
+
+  // demand miss: new fill, or a late prefetch that becomes a demand fill
+  logic d_alloc, d_late;
+  assign d_alloc = f_want && !ic_hit && !d_mh && im_free_v && !redirect.valid && !ic_flush &&
+                   (!mem_cfg.inb_off || !im_busy);
+  assign d_late  = f_want && !ic_hit && d_mh && im_pf[d_mi];
+  // prefetch queue head: drop if present / in flight, else take an MSHR (one stays free)
+  logic pq_alloc, pq_pop;
+  assign pq_alloc = ipf_en && ipq_cnt != 0 && !pq_arr && !pq_mh && !d_alloc && im_nfree > 1 && !ic_flush;
+  assign pq_pop   = ipq_cnt != 0 && (pq_arr || pq_mh || pq_alloc);
+
+  // prefetch candidates: on a demand miss the next IC_PF_DEG lines, on the
+  // first fetch from a prefetched line the line IC_PF_DEG ahead
+  logic        tag_hit_pf;
+  assign tag_hit_pf = do_fetch && ic_arr_hit && ic_pfb[pa[11:6]][ic_way];
+  logic        pc_v [IC_PF_DEG];
+  logic [49:0] pc_l [IC_PF_DEG];
+  always_comb begin
+    for (int k = 0; k < IC_PF_DEG; k++) begin
+      pc_v[k] = 1'b0; pc_l[k] = '0;
+      if (ipf_en && (d_alloc || d_late)) begin
+        pc_l[k] = pa[55:6] + 50'(k + 1); pc_v[k] = 1'b1;
+      end else if (ipf_en && tag_hit_pf && k == 0) begin
+        pc_l[k] = pa[55:6] + 50'(IC_PF_DEG); pc_v[k] = 1'b1;
+      end
+      if (pc_l[k][49:6] != pa[55:12]) pc_v[k] = 1'b0;      // stay inside the page
+    end
+  end
+
+  logic [IMW-1:0] rq_i;
+  logic           rq_v;
+  always_comb begin
+    rq_v = 1'b0; rq_i = '0;
+    for (int i = IC_MSHR - 1; i >= 0; i--) if (im_st[i] == I_REQ) begin rq_v = 1'b1; rq_i = IMW'(i); end
     mem_req = '0;
-    mem_req.valid = (rf_st == R_REQ);
-    mem_req.id    = MID_IC;
-    mem_req.addr  = {rf_addr[55:6], 6'd0};
+    mem_req.valid = rq_v;
+    mem_req.id    = MID_IC | MID_W'(rq_i);
+    mem_req.addr  = {im_line[rq_i], 6'd0};
   end
 
   // --------------------------------------------------------------------------
@@ -280,11 +363,12 @@ module kz_frontend
       fq_head <= '0; fq_tail <= '0; fq_cnt <= '0;
       for (int i = 0; i < FQ_SIZE; i++) fqm[i] <= '0;
       pf_v <= 1'b0; pf_vpn <= '0; pf_cause <= '0;
-      rf_st <= R_IDLE; rf_addr <= '0; rf_drop <= 1'b0;
+      for (int i = 0; i < IC_MSHR; i++) begin im_st[i] <= I_FREE; im_line[i] <= '0; im_pf[i] <= 1'b0; im_drop[i] <= 1'b0; end
+      ipq_head <= '0; ipq_tail <= '0; ipq_cnt <= '0;
       for (int s = 0; s < IC_SETS; s++) begin
         ic_rr[s] <= '0;
         for (int w = 0; w < IC_WAYS; w++) begin
-          ic_valid[s][w] <= 1'b0; ic_tag[s][w] <= '0;
+          ic_valid[s][w] <= 1'b0; ic_tag[s][w] <= '0; ic_pfb[s][w] <= 1'b0;
           for (int i = 0; i < 8; i++) ic_data[s][w][i] <= '0;
         end
       end
@@ -337,30 +421,46 @@ module kz_frontend
         carry_tgt    <= n_carry_tgt;
       end
 
-      // ---------------- I-cache refill ----------------
-      unique case (rf_st)
-        R_IDLE: if (start_refill && !redirect.valid && !ic_flush) begin rf_st <= R_REQ; rf_addr <= pa; rf_drop <= 1'b0; end
-        R_REQ:  if (mem_rsp.gnt) rf_st <= R_WAIT;
-        R_WAIT: if (mem_rsp.rvalid) begin
-          logic [5:0] s;
-          logic [1:0] vw;
-          logic found;
-          s = rf_addr[11:6];
-          found = 1'b0; vw = ic_rr[s];
-          for (int w = 0; w < IC_WAYS; w++) if (!found && !ic_valid[s][w]) begin found = 1'b1; vw = 2'(w); end
+      // ---------------- I-cache fills ----------------
+      if (tag_hit_pf) ic_pfb[pa[11:6]][ic_way] <= 1'b0;
+      if (rq_v && mem_rsp.gnt) im_st[rq_i] <= I_WAIT;
+      if (mem_rsp.rvalid) begin
+        logic [5:0] s;
+        logic [1:0] vw;
+        logic found;
+        s = im_line[fid][5:0];
+        found = 1'b0; vw = ic_rr[s];
+        for (int w = 0; w < IC_WAYS; w++) if (!found && !ic_valid[s][w]) begin found = 1'b1; vw = 2'(w); end
+        if (!im_drop[fid] && !ic_flush) begin
           if (!found) ic_rr[s] <= ic_rr[s] + 1'b1;
-          if (!rf_drop && !ic_flush) begin
-            ic_valid[s][vw] <= 1'b1;
-            ic_tag[s][vw]   <= rf_addr[55:12];
-            for (int i = 0; i < 8; i++) ic_data[s][vw][i] <= mem_rsp.rdata[i*64 +: 64];
-          end
-          rf_st <= R_IDLE;
+          ic_valid[s][vw] <= 1'b1;
+          ic_tag[s][vw]   <= im_line[fid][49:6];
+          ic_pfb[s][vw]   <= im_pf[fid] && !ic_fill_hit;
+          for (int i = 0; i < 8; i++) ic_data[s][vw][i] <= mem_rsp.rdata[i*64 +: 64];
         end
-        default: rf_st <= R_IDLE;
-      endcase
+        im_st[fid] <= I_FREE;
+      end
+      if (d_alloc || pq_alloc) begin
+        im_st[im_free_i]   <= I_REQ;
+        im_line[im_free_i] <= d_alloc ? pa[55:6] : pq_l;
+        im_pf[im_free_i]   <= !d_alloc;
+        im_drop[im_free_i] <= 1'b0;
+      end
+      if (d_late) im_pf[d_mi] <= 1'b0;
+      // prefetch queue (new candidates are dropped when it is full)
+      begin
+        logic [2:0] cnt;
+        logic [1:0] hd, tl;
+        cnt = ipq_cnt; hd = ipq_head; tl = ipq_tail;
+        if (pq_pop) begin hd = hd + 1'b1; cnt = cnt - 1'b1; end
+        for (int k = 0; k < IC_PF_DEG; k++)
+          if (pc_v[k] && cnt != 3'(IPQ)) begin ipq_line[tl] <= pc_l[k]; tl = tl + 1'b1; cnt = cnt + 1'b1; end
+        ipq_head <= hd; ipq_tail <= tl; ipq_cnt <= cnt;
+      end
       if (ic_flush) begin
         for (int s = 0; s < IC_SETS; s++) for (int w = 0; w < IC_WAYS; w++) ic_valid[s][w] <= 1'b0;
-        if (rf_st != R_IDLE) rf_drop <= 1'b1;
+        for (int i = 0; i < IC_MSHR; i++) if (im_st[i] != I_FREE) im_drop[i] <= 1'b1;
+        ipq_head <= '0; ipq_tail <= '0; ipq_cnt <= '0;
       end
 
       // ---------------- BTB update ----------------
@@ -395,8 +495,11 @@ module kz_frontend
   import "DPI-C" function void kz_stat(input int id, input int n);
   always_ff @(posedge clk) if (rst_n) begin
     if (do_fetch) kz_stat(ST_IC_ACC, 1);
-    if (rf_st == R_IDLE && start_refill && !redirect.valid && !ic_flush) kz_stat(ST_IC_MISS, 1);
-    if (rf_st != R_IDLE && !rf_drop) kz_stat(ST_IC_STALL, 1);
+    if (d_alloc) kz_stat(ST_IC_MISS, 1);
+    if (f_want && fq_room && !ic_hit) kz_stat(ST_IC_STALL, 1);
+    if (pq_alloc) kz_stat(ST_IPF_ISSUE, 1);
+    if (tag_hit_pf) kz_stat(ST_IPF_USEFUL, 1);
+    if (d_late) kz_stat(ST_IPF_LATE, 1);
   end
 `endif
 endmodule

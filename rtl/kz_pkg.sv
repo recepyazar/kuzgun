@@ -438,11 +438,13 @@ package kz_pkg;
   localparam int DC_MSHR    = 16;              // D$ outstanding line misses
   localparam int DC_LMQ     = MEMQ_SIZE / 2;   // parked load misses (non-blocking loads)
   localparam int DC_PF_ENT  = 16;              // stride prefetcher table entries
+  localparam int IC_MSHR    = 4;               // I$ outstanding line fills
+  localparam int IC_PF_DEG  = 2;               // I$ next-line prefetch degree
 
   // Simulation statistics (DPI kz_stat, names in tb/tb_main.cpp)
   localparam int ST_IC_ACC      = 0;   // I$ fetch-block lookups that delivered
-  localparam int ST_IC_MISS     = 1;   // I$ refills
-  localparam int ST_IC_STALL    = 2;   // cycles fetch waited on an I$ refill
+  localparam int ST_IC_MISS     = 1;   // I$ demand misses (new fills)
+  localparam int ST_IC_STALL    = 2;   // cycles fetch waited for a missing I$ line
   localparam int ST_DC_LD       = 3;   // loads looked up in the D$ (first M cycle)
   localparam int ST_DC_LD_MISS  = 4;   // load primary misses (MSHR allocated)
   localparam int ST_DC_LD_MERGE = 5;   // load secondary misses (merged into an MSHR)
@@ -464,14 +466,20 @@ package kz_pkg;
   localparam int ST_PF_LATE     = 21;  // demand miss merged into an in-flight prefetch
   localparam int ST_DC_MSHR_FULL= 22;  // cycles a miss waited for a free MSHR
   localparam int ST_L2_RD_MERGE = 23;  // L2 read merged into a pending L2 miss
+  localparam int ST_IPF_ISSUE   = 24;  // I$ prefetches sent
+  localparam int ST_IPF_USEFUL  = 25;  // first fetch hit on a prefetched I$ line
+  localparam int ST_IPF_LATE    = 26;  // fetch miss merged into an in-flight I$ prefetch
 
   // Run-time "chicken bits" for the memory hierarchy (simulator plusargs
-  // +no-l2 +no-nb +no-pf +pf-dist=N), so one build covers every ablation point.
+  // +no-l2 +no-nb +no-pf +pf-dist=N +no-inb +no-ipf), so one build covers every
+  // ablation point.
   typedef struct packed {
     logic l2_off;      // bypass the L2 (L1s talk to DRAM directly)
     logic nb_off;      // blocking loads: a D$ load miss stalls the LSU
     logic pf_off;      // D$ prefetcher disabled
     logic [3:0] pf_dist; // prefetch distance in lines (+pf-dist=, default 8)
+    logic inb_off;     // blocking I$: one refill at a time, no I-prefetch
+    logic ipf_off;     // I$ next-line prefetcher disabled
   } mem_cfg_t;
 
   // Uncached IO port (dword-aligned address, byte lanes)
