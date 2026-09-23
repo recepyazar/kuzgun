@@ -55,7 +55,7 @@ module kz_csr
   logic [4:0]  fflags;
   logic [2:0]  frm_r;
 
-  localparam logic [63:0] MISA = 64'h8000_0000_0014_112D; // RV64 IMAFDC SU
+  localparam logic [63:0] MISA = 64'h8000_0000_0014_112F; // RV64 IMAFDCB SU
   localparam logic [63:0] MEDELEG_MASK = 64'h0000_0000_0000_B3FF;
   localparam logic [63:0] MIDELEG_MASK = 64'h0000_0000_0000_0222;
   localparam logic [63:0] MIE_MASK     = 64'h0000_0000_0000_0AAA;

@@ -245,15 +245,16 @@ module kz_core
       end
     end
 
-    kz_alu u_alu (.op(xu[p].op), .word(xu[p].word),
-                  .a(xu[p].src1_pc ? xu[p].pc : xa[p]), .b(xu[p].src2_imm ? xu[p].imm : xb[p]), .y(x_alu[p]));
+    kz_alu u_alu (.op(xu[p].op), .word(xu[p].word), .zext_a(xu[p].zext_a),
+                  .a_in(xu[p].src1_pc ? xu[p].pc : xa[p]), .b(xu[p].src2_imm ? xu[p].imm : xb[p]),
+                  .y(x_alu[p]));
   end
 
   // branch unit on port 0
   logic        br_taken, br_misp;
   logic [63:0] br_next, br_link;
   logic        x0_is_br;
-  kz_bru u_bru (.op(xu[0].op), .a(xa[0]), .b(xb[0]), .pc(xu[0].pc), .imm(xu[0].imm), .rvc(xu[0].rvc),
+  kz_bru u_bru (.op(xu[0].op[4:0]), .a(xa[0]), .b(xb[0]), .pc(xu[0].pc), .imm(xu[0].imm), .rvc(xu[0].rvc),
                 .pred_taken(xu[0].pred_taken), .pred_target(xu[0].pred_target),
                 .taken(br_taken), .next_pc(br_next), .link(br_link), .mispredict(br_misp));
   assign x0_is_br = (xu[0].fu == FU_BRU);
@@ -303,7 +304,7 @@ module kz_core
   logic [PREG_W-1:0] mul_et;
   kz_mul u_mul (
     .clk, .rst_n, .flush,
-    .in_valid(rv[0] && ru[0].fu == FU_MUL), .in_op(ru[0].op), .in_word(ru[0].word),
+    .in_valid(rv[0] && ru[0].fu == FU_MUL), .in_op(ru[0].op[4:0]), .in_word(ru[0].word),
     .in_a(r_rs1[0]), .in_b(r_rs2[0]), .in_pdst(ru[0].pdst), .in_wen(ru[0].rd_en), .in_rob(ru[0].rob_idx),
     .out(wbb[WB_MUL]), .early_valid(mul_ev), .early_tag(mul_et)
   );
@@ -312,7 +313,7 @@ module kz_core
 
   kz_div u_div (
     .clk, .rst_n, .flush,
-    .in_valid(rv[0] && ru[0].fu == FU_DIV && !flush), .in_op(ru[0].op), .in_word(ru[0].word),
+    .in_valid(rv[0] && ru[0].fu == FU_DIV && !flush), .in_op(ru[0].op[4:0]), .in_word(ru[0].word),
     .in_a(r_rs1[0]), .in_b(r_rs2[0]), .in_pdst(ru[0].pdst), .in_wen(ru[0].rd_en), .in_rob(ru[0].rob_idx),
     .busy(div_busy), .out(wbb[WB_DIV])
   );

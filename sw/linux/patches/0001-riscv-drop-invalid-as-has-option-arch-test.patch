@@ -1,0 +1,14 @@
+Backport of upstream "RISC-V: Drop invalid test from CONFIG_AS_HAS_OPTION_ARCH"
+(stable 6.6.y).  LLVM 18 accepts ".option arch, -i", so on v6.6 the check
+fails with clang 18 and TOOLCHAIN_HAS_ZBB / RISCV_ISA_ZBB silently stay off.
+
+--- a/arch/riscv/Kconfig
++++ b/arch/riscv/Kconfig
+@@ -287,7 +287,6 @@ config AS_HAS_OPTION_ARCH
+ 	# https://reviews.llvm.org/D123515
+ 	def_bool y
+ 	depends on $(as-instr, .option arch$(comma) +m)
+-	depends on !$(as-instr, .option arch$(comma) -i)
+ 
+ source "arch/riscv/Kconfig.socs"
+ source "arch/riscv/Kconfig.errata"

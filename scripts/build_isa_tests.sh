@@ -5,7 +5,7 @@ set -e
 RT=${1:?riscv-tests dir}
 OUT=${2:?out dir}
 mkdir -p "$OUT"
-CC="clang --target=riscv64-unknown-elf -march=rv64gc -mabi=lp64d -mcmodel=medany -mno-relax"
+CC="clang --target=riscv64-unknown-elf -march=rv64gc_zba_zbb_zbs -mabi=lp64d -mcmodel=medany -mno-relax"
 CFLAGS="-static -nostdlib -nostartfiles -fuse-ld=lld -Wno-unused-command-line-argument"
 
 build_p() {   # suite name
@@ -25,6 +25,6 @@ build_v() {
       -o "$OUT/$s-v-$t" 2>/dev/null || echo "build fail: $s-v-$t"
   done
 }
-for s in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64mi rv64si; do build_p $s; done
-for s in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc; do build_v $s; done
+for s in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64uzba rv64uzbb rv64uzbs rv64mi rv64si; do build_p $s; done
+for s in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64uzba rv64uzbb rv64uzbs; do build_v $s; done
 ls "$OUT" | wc -l

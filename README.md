@@ -1,6 +1,7 @@
-# Kuzgun — RV64GC out-of-order RISC-V core
+# Kuzgun — RV64GCB out-of-order RISC-V core
 
-Kuzgun is a superscalar out-of-order RV64GC core in SystemVerilog, built
+Kuzgun is a superscalar out-of-order RV64GCB (RV64GC + Zba/Zbb/Zbs) core in
+SystemVerilog, built
 around a reference-grade **TAGE-SC-L** direction predictor plus an
 **ITTAGE** indirect-target predictor.  It supports M/S/U privilege and Sv39
 virtual memory and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.
@@ -19,9 +20,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the microarchitecture.
 ### Correctness (all three configurations)
 | Suite | Result |
 |---|---|
-| riscv-tests rv64ui/um/ua/uf/ud/uc/mi/si, physical + virtual (222 tests) | 220 commit-for-commit identical to Spike; 2 benign differences (`marchid`=0 vs Spike's 5; one spurious SC failure in Spike) |
+| riscv-tests rv64ui/um/ua/uf/ud/uc/uzba/uzbb/uzbs/mi/si, physical + virtual (302 tests) | 299 commit-for-commit identical to Spike; 3 benign differences (`marchid`=0 vs Spike's 5; a spurious SC failure in Spike in `lrsc` p/v) |
 | riscv-tests benchmarks + CoreMark | all pass (CoreMark CRCs match the reference values) |
-| OpenSBI 1.5.1 + Linux 6.6 | boots to user space `/init`, powers off via SBI SRST |
+| riscv-tests benchmarks + CoreMark built with `-march=rv64gc_zba_zbb_zbs` | all pass; commit logs identical to Spike up to the final statistics print (cycle counts differ by nature) |
+| OpenSBI 1.5.1 + Linux 6.6 (`CONFIG_RISCV_ISA_ZBB=y`) | boots to user space `/init`, powers off via SBI SRST; `/proc/cpuinfo` shows `zba_zbb_zbs` and the kernel's Zbb string routines run on the core |
 
 `ma_data` traps on misaligned accesses exactly like Spike does without
 misaligned support; some `-v-` tests built with clang fail identically on
@@ -35,7 +37,18 @@ Spike and on Kuzgun (test-environment issue, not a core issue).
 | multiply   | 0.96 | 1.82 | 2.64 |
 | qsort      | 0.78 | 1.13 | 1.31 |
 
-2W CoreMark ≈ 3.5 CoreMark/MHz (cycle count from `rdcycle`).
+2W CoreMark ≈ 3.57 CoreMark/MHz with `rv64gc`, **≈ 3.84 CoreMark/MHz with
+`rv64gcb`** (cycle count from `rdcycle`, 3 iterations).
+
+### B extension speed-up (2W, same sources, `-march=rv64gc` → `rv64gc_zba_zbb_zbs`)
+| Benchmark | Instructions | Cycles | Speed-up |
+|---|---|---|---|
+| CoreMark | 1 258 171 → 1 138 326 | 861 250 → 801 293 | **1.075** |
+| rsort    | 365 780 → 316 602 | 363 214 → 343 298 | 1.058 |
+| spmv     | 73 626 → 63 170 | 84 306 → 79 853 | 1.056 |
+| median   | 11 544 → 11 520 | 13 500 → 13 281 | 1.016 |
+| dhrystone, memcpy, multiply, qsort, towers | ≤ 0.4 % fewer | – | 1.000–1.002 |
+| vvadd    | 7 377 → 7 359 | 8 105 → 8 219 | 0.986 (code layout) |
 
 ### Branch prediction accuracy vs. the reference
 Conditional-branch accuracy on identical branch traces.  *Reference* is
@@ -67,7 +80,8 @@ docs/           architecture notes
 * Verilator ≥ 5.0 (tested with 5.028)
 * clang/lld with the RISC-V target (tested with LLVM 18) — no GCC RISC-V
   toolchain needed
-* Spike (riscv-isa-sim) for co-simulation, dtc for device trees
+* Spike (riscv-isa-sim) for co-simulation (run as `--isa=rv64gcb_zicntr`),
+  dtc for device trees
 * riscv-tests, CoreMark, OpenSBI and Linux sources (cloned separately)
 
 ## Quick start
@@ -86,7 +100,13 @@ scripts/cosim_all.sh build/obj_2W/Vkz_soc build/isa '*'
 
 # benchmarks + CoreMark
 scripts/build_bench.sh <riscv-tests> build/bench <coremark>
+MARCH=rv64gc_zba_zbb_zbs scripts/build_bench.sh <riscv-tests> build/bench_b <coremark>
 build/obj_2W/Vkz_soc +elf=build/bench/coremark.riscv
+
+# co-simulate a benchmark (counter reads differ by nature and are skipped)
+build/obj_2W/Vkz_soc +elf=build/bench_b/coremark.riscv +trace=k.trace
+spike --isa=rv64gcb_zicntr -l --log-commits build/bench_b/coremark.riscv 2> s.log
+python3 scripts/cosim_diff.py k.trace s.log --skip-counters
 
 # full regression for one configuration
 scripts/regress.sh 2W
@@ -112,15 +132,19 @@ build/bp/Vkz_tage_sc_l prog.br         # RTL predictor, ideal update
 
 ### Linux
 `sw/linux/` holds the device tree, the kernel config fragment (applied on
-top of `tinyconfig`) and a minimal libc-free `/init`.
+top of `tinyconfig`), a minimal libc-free `/init` and `patches/`: a backport
+of the upstream fix *RISC-V: Drop invalid test from CONFIG_AS_HAS_OPTION_ARCH*
+(without it, LLVM 18 silently disables `CONFIG_RISCV_ISA_ZBB` on v6.6).  The
+build script applies it idempotently and stops if Zbb did not get enabled.
 ```sh
 scripts/build_linux.sh <linux-6.6 src> <opensbi-1.5.1 src> build_linux/work
 build/obj_2W/Vkz_soc +elf=build_linux/work/fw_payload.elf +dtb=sw/linux/kuzgun.dtb \
     +max-cycles=200000000 +progress=20000000
 ```
 Result on the 2W core: OpenSBI → Linux 6.6 → `/init` in user space →
-power-off through SBI SRST in about 56 M cycles (52.5 M instructions,
-IPC 0.94, conditional-branch accuracy 99.51 %, MPKI 0.56).  The console is
+power-off through SBI SRST in about 56 M cycles (52.4 M instructions,
+IPC 0.94, conditional-branch accuracy 99.51 %, MPKI 0.56); full log in
+[docs/linux_boot.log](docs/linux_boot.log).  The console is
 `hvc0` (SBI); the 16550 is also probed as `ttyS0` but has no interrupt line.
 
 ## SoC memory map

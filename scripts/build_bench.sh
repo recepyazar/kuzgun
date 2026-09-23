@@ -7,7 +7,7 @@ OUT=${2:?out dir}
 CM=${3:-}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$OUT"
-CC="clang --target=riscv64-unknown-elf -march=rv64gc -mabi=lp64d -mcmodel=medany -mno-relax"
+CC="clang --target=riscv64-unknown-elf -march=${MARCH:-rv64gc} -mabi=lp64d -mcmodel=medany -mno-relax"
 CFLAGS="-O2 -static -nostdlib -ffreestanding -fno-builtin-printf -fno-common -fuse-ld=lld \
   -DPREALLOCATE=1 -I$HERE/sw/include -I$HERE/sw/common -T$HERE/sw/common/test.ld \
   -Wno-unused-command-line-argument -Wno-implicit-function-declaration -Wno-int-conversion -Wno-implicit-int -Wno-return-type -std=gnu99"

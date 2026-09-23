@@ -1,7 +1,7 @@
 # Kuzgun microarchitecture
 
-Kuzgun is a superscalar out-of-order RV64GC core (RV64IMAFDC + Zicsr +
-Zifencei, M/S/U privilege, Sv39) written in synthesizable SystemVerilog and
+Kuzgun is a superscalar out-of-order RV64GCB core (RV64IMAFDC + Zicsr +
+Zifencei + B = Zba/Zbb/Zbs, M/S/U privilege, Sv39) written in synthesizable SystemVerilog and
 verified against Spike.  Widths and structure sizes are parameters
 (`rtl/kz_pkg.sv`, presets 1W / 2W / 4W).
 
@@ -10,7 +10,7 @@ verified against Spike.  Widths and structure sizes are parameters
 ```
  F  fetch      fpc -> ITLB -> I$ (16 KiB, 4-way) + BTB (2-way, block indexed)
                RVC pre-decode of one aligned FETCH_BYTES block -> fetch queue
- D  decode     RVC expansion, RV64GC decode, TAGE-SC-L / ITTAGE / RAS
+ D  decode     RVC expansion, RV64GCB decode, TAGE-SC-L / ITTAGE / RAS
                (authoritative prediction; redirects fetch on disagreement)
  N  rename     speculative RAT + retirement RAT, freelist FIFO, busy table
     dispatch   ROB, int IQ, FP IQ, in-order memory queue
@@ -119,10 +119,24 @@ The ideal-update harness (`make bp`) and the full pipeline give nearly the
 same accuracy (CoreMark: 99.097 % vs 99.089 %), so the scheme costs
 practically nothing.
 
+## B extension (Zba + Zbb + Zbs)
+
+All B instructions are single-cycle and live in `kz_alu`, so every integer
+port executes them and they use the same early wakeup as ADD.  The ALU opcode
+is 6 bits wide (`ALU_*` in `kz_pkg.sv`); the extra uop bit `zext_a`
+zero-extends rs1 from 32 bits, which gives `add.uw`, `sh[123]add.uw` and
+`slli.uw` without separate opcodes.  `*W` forms reuse the 64-bit datapath
+and sign-extend bit 31 (`clzw`/`ctzw` pad the unused half with ones so the
+64-bit count is correct).  `misa` reports B (`0x8000_0000_0014_112F`), and
+the device tree announces `zba`, `zbb` and `zbs`, which Linux uses through
+its Zbb string-function alternatives (`CONFIG_RISCV_ISA_ZBB`).
+
 ## Verification
 
-* `scripts/cosim_all.sh`: runs every test on Kuzgun and on Spike and compares
-  the commit logs (pc, instruction bits, every x/f register write).
+* `scripts/cosim_all.sh`: runs every test on Kuzgun and on Spike
+  (`--isa=rv64gcb_zicntr`) and compares the commit logs (pc, instruction
+  bits, every x/f register write).  `cosim_diff.py --skip-counters` ignores
+  the values read from `cycle`/`instret`/`mcycle`, which legitimately differ.
 * `scripts/regress.sh <CFG>`: ISA tests + co-simulation + benchmarks.
 * `tools/bp_ref`: reference CBP-2016 64KB TAGE-SC-L driver;
   `tools/bp_ref/trace2br.py` extracts branch traces from commit logs;
@@ -136,4 +150,4 @@ practically nothing.
   (e.g. a 2-cycle TAGE).
 * Blocking caches, one memory port, one branch unit.
 * Misaligned loads/stores trap (OpenSBI emulates them for Linux).
-* No PMP entries, no debug mode, no Sstc/Svnapot/Svpbmt/Zba/Zbb/V.
+* No PMP entries, no debug mode, no Sstc/Svnapot/Svpbmt/Zbc/Zbkb/V.

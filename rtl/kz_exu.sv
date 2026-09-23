@@ -5,29 +5,82 @@
 module kz_alu
   import kz_pkg::*;
 (
-  input  logic [4:0]  op,
-  input  logic        word,
-  input  logic [63:0] a,
+  input  logic [5:0]  op,
+  input  logic        word,     // 32-bit operation, sign-extended result
+  input  logic        zext_a,   // Zba .uw: zero-extend operand A from 32 bits
+  input  logic [63:0] a_in,
   input  logic [63:0] b,
   output logic [63:0] y
 );
-  logic [63:0] r;
+  logic [63:0] a, r;
   logic [5:0]  sh;
+  assign a  = zext_a ? {32'd0, a_in[31:0]} : a_in;
   assign sh = word ? {1'b0, b[4:0]} : b[5:0];
+
+  function automatic logic [6:0] clz64(input logic [63:0] v);
+    logic [6:0] n;
+    n = 7'd64;
+    for (int i = 0; i < 64; i++) if (v[i]) n = 7'(63 - i);
+    return n;
+  endfunction
+  function automatic logic [6:0] ctz64(input logic [63:0] v);
+    logic [6:0] n;
+    n = 7'd64;
+    for (int i = 63; i >= 0; i--) if (v[i]) n = 7'(i);
+    return n;
+  endfunction
+  function automatic logic [6:0] cpop64(input logic [63:0] v);
+    logic [6:0] n;
+    n = '0;
+    for (int i = 0; i < 64; i++) n += 7'(v[i]);
+    return n;
+  endfunction
+
   always_comb begin
+    logic [31:0] aw;
+    aw = a[31:0];
     unique case (op)
-      ALU_ADD:  r = a + b;
-      ALU_SUB:  r = a - b;
-      ALU_SLL:  r = a << sh;
-      ALU_SLT:  r = {63'd0, $signed(a) < $signed(b)};
-      ALU_SLTU: r = {63'd0, a < b};
-      ALU_XOR:  r = a ^ b;
-      ALU_SRL:  r = word ? {32'd0, a[31:0] >> sh} : a >> sh;
-      ALU_SRA:  r = word ? {32'd0, 32'($signed(a[31:0]) >>> sh)} : 64'($signed(a) >>> sh);
-      ALU_OR:   r = a | b;
-      ALU_AND:  r = a & b;
-      ALU_LUI:  r = b;
-      default:  r = '0;
+      ALU_ADD:    r = a + b;
+      ALU_SUB:    r = a - b;
+      ALU_SLL:    r = a << sh;
+      ALU_SLT:    r = {63'd0, $signed(a) < $signed(b)};
+      ALU_SLTU:   r = {63'd0, a < b};
+      ALU_XOR:    r = a ^ b;
+      ALU_SRL:    r = word ? {32'd0, aw >> sh} : a >> sh;
+      ALU_SRA:    r = word ? {32'd0, 32'($signed(aw) >>> sh)} : 64'($signed(a) >>> sh);
+      ALU_OR:     r = a | b;
+      ALU_AND:    r = a & b;
+      ALU_LUI:    r = b;
+      // ---------------- Zba ----------------
+      ALU_SH1ADD: r = (a << 1) + b;
+      ALU_SH2ADD: r = (a << 2) + b;
+      ALU_SH3ADD: r = (a << 3) + b;
+      // ---------------- Zbb ----------------
+      ALU_ANDN:   r = a & ~b;
+      ALU_ORN:    r = a | ~b;
+      ALU_XNOR:   r = ~(a ^ b);
+      ALU_CLZ:    r = word ? 64'(clz64({aw, 32'hFFFF_FFFF})) : 64'(clz64(a));
+      ALU_CTZ:    r = word ? 64'(ctz64({32'hFFFF_FFFF, aw})) : 64'(ctz64(a));
+      ALU_CPOP:   r = word ? 64'(cpop64({32'd0, aw})) : 64'(cpop64(a));
+      ALU_MAX:    r = ($signed(a) > $signed(b)) ? a : b;
+      ALU_MAXU:   r = (a > b) ? a : b;
+      ALU_MIN:    r = ($signed(a) < $signed(b)) ? a : b;
+      ALU_MINU:   r = (a < b) ? a : b;
+      ALU_SEXTB:  r = {{56{a[7]}}, a[7:0]};
+      ALU_SEXTH:  r = {{48{a[15]}}, a[15:0]};
+      ALU_ZEXTH:  r = {48'd0, a[15:0]};
+      ALU_ROL:    r = word ? {32'd0, 32'((aw << sh[4:0]) | (aw >> (6'd32 - {1'b0, sh[4:0]})))}
+                           : (a << sh) | (a >> (7'd64 - {1'b0, sh}));
+      ALU_ROR:    r = word ? {32'd0, 32'((aw >> sh[4:0]) | (aw << (6'd32 - {1'b0, sh[4:0]})))}
+                           : (a >> sh) | (a << (7'd64 - {1'b0, sh}));
+      ALU_ORCB:   for (int i = 0; i < 8; i++) r[i*8 +: 8] = (a[i*8 +: 8] != 8'd0) ? 8'hFF : 8'h00;
+      ALU_REV8:   for (int i = 0; i < 8; i++) r[i*8 +: 8] = a[(7-i)*8 +: 8];
+      // ---------------- Zbs ----------------
+      ALU_BCLR:   r = a & ~(64'd1 << b[5:0]);
+      ALU_BEXT:   r = {63'd0, a[b[5:0]]};
+      ALU_BINV:   r = a ^ (64'd1 << b[5:0]);
+      ALU_BSET:   r = a | (64'd1 << b[5:0]);
+      default:    r = '0;
     endcase
     y = word ? sext32(r[31:0]) : r;
   end

@@ -12,7 +12,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 L=$HERE/sw/linux
 
 # user space: minimal static /init (raw syscalls, no libc)
-clang --target=riscv64-unknown-linux-gnu -march=rv64gc -mabi=lp64d -O2 -static -nostdlib \
+clang --target=riscv64-unknown-linux-gnu -march=rv64gc_zba_zbb_zbs -mabi=lp64d -O2 -static -nostdlib \
   -ffreestanding -fno-stack-protector -fuse-ld=lld "$L/init.c" -o "$WORK/init"
 cat > "$WORK/initramfs.list" <<EOF
 dir /dev 755 0 0
@@ -23,13 +23,22 @@ file /init $WORK/init 755 0 0
 EOF
 dtc -I dts -O dtb -o "$L/kuzgun.dtb" "$L/kuzgun.dts"
 
-# kernel
+# kernel: apply local backports (idempotent)
+for p in "$L"/patches/*.patch; do
+  [ -f "$p" ] || continue
+  if patch -d "$LINUX" -p1 -R --dry-run -s -f < "$p" >/dev/null 2>&1; then
+    echo "already applied: $(basename "$p")"
+  else
+    patch -d "$LINUX" -p1 -s -f < "$p"
+  fi
+done
 KB=$WORK/build-linux
 sed "s#^CONFIG_INITRAMFS_SOURCE=.*#CONFIG_INITRAMFS_SOURCE=\"$WORK/initramfs.list\"#" \
   "$L/kuzgun_kernel.config" > "$WORK/kernel.fragment"
 make -C "$LINUX" ARCH=riscv LLVM=1 O="$KB" tinyconfig
 "$LINUX/scripts/kconfig/merge_config.sh" -m -O "$KB" "$KB/.config" "$WORK/kernel.fragment"
 make -C "$LINUX" ARCH=riscv LLVM=1 O="$KB" olddefconfig
+grep -q '^CONFIG_RISCV_ISA_ZBB=y' "$KB/.config" || { echo "error: CONFIG_RISCV_ISA_ZBB not enabled (toolchain check failed)"; exit 1; }
 make -C "$LINUX" ARCH=riscv LLVM=1 O="$KB" -j"$(nproc)" Image
 
 # OpenSBI with the kernel as payload

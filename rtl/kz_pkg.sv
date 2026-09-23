@@ -135,18 +135,45 @@ package kz_pkg;
     FU_NOP = 3'd7    // completes at dispatch (nop-like, or decode exception)
   } fu_e;
 
-  // ALU ops
-  localparam logic [4:0] ALU_ADD  = 5'd0;
-  localparam logic [4:0] ALU_SUB  = 5'd1;
-  localparam logic [4:0] ALU_SLL  = 5'd2;
-  localparam logic [4:0] ALU_SLT  = 5'd3;
-  localparam logic [4:0] ALU_SLTU = 5'd4;
-  localparam logic [4:0] ALU_XOR  = 5'd5;
-  localparam logic [4:0] ALU_SRL  = 5'd6;
-  localparam logic [4:0] ALU_SRA  = 5'd7;
-  localparam logic [4:0] ALU_OR   = 5'd8;
-  localparam logic [4:0] ALU_AND  = 5'd9;
-  localparam logic [4:0] ALU_LUI  = 5'd10;   // result = imm
+  // ALU ops (RV64I + B = Zba/Zbb/Zbs)
+  localparam logic [5:0] ALU_ADD    = 6'd0;
+  localparam logic [5:0] ALU_SUB    = 6'd1;
+  localparam logic [5:0] ALU_SLL    = 6'd2;
+  localparam logic [5:0] ALU_SLT    = 6'd3;
+  localparam logic [5:0] ALU_SLTU   = 6'd4;
+  localparam logic [5:0] ALU_XOR    = 6'd5;
+  localparam logic [5:0] ALU_SRL    = 6'd6;
+  localparam logic [5:0] ALU_SRA    = 6'd7;
+  localparam logic [5:0] ALU_OR     = 6'd8;
+  localparam logic [5:0] ALU_AND    = 6'd9;
+  localparam logic [5:0] ALU_LUI    = 6'd10;   // result = imm
+  // Zba
+  localparam logic [5:0] ALU_SH1ADD = 6'd11;   // (a << 1) + b   (.uw: a zero-extended)
+  localparam logic [5:0] ALU_SH2ADD = 6'd12;
+  localparam logic [5:0] ALU_SH3ADD = 6'd13;
+  // Zbb
+  localparam logic [5:0] ALU_ANDN   = 6'd14;
+  localparam logic [5:0] ALU_ORN    = 6'd15;
+  localparam logic [5:0] ALU_XNOR   = 6'd16;
+  localparam logic [5:0] ALU_CLZ    = 6'd17;
+  localparam logic [5:0] ALU_CTZ    = 6'd18;
+  localparam logic [5:0] ALU_CPOP   = 6'd19;
+  localparam logic [5:0] ALU_MAX    = 6'd20;
+  localparam logic [5:0] ALU_MAXU   = 6'd21;
+  localparam logic [5:0] ALU_MIN    = 6'd22;
+  localparam logic [5:0] ALU_MINU   = 6'd23;
+  localparam logic [5:0] ALU_SEXTB  = 6'd24;
+  localparam logic [5:0] ALU_SEXTH  = 6'd25;
+  localparam logic [5:0] ALU_ZEXTH  = 6'd26;
+  localparam logic [5:0] ALU_ROL    = 6'd27;
+  localparam logic [5:0] ALU_ROR    = 6'd28;
+  localparam logic [5:0] ALU_ORCB   = 6'd29;
+  localparam logic [5:0] ALU_REV8   = 6'd30;
+  // Zbs
+  localparam logic [5:0] ALU_BCLR   = 6'd31;
+  localparam logic [5:0] ALU_BEXT   = 6'd32;
+  localparam logic [5:0] ALU_BINV   = 6'd33;
+  localparam logic [5:0] ALU_BSET   = 6'd34;
 
   // BRU ops
   localparam logic [4:0] BR_EQ   = 5'd0;
@@ -225,8 +252,9 @@ package kz_pkg;
     logic [31:0]  raw;         // raw bits (16 or 32) for tval
     logic         rvc;
     fu_e          fu;
-    logic [4:0]   op;
+    logic [5:0]   op;
     logic         word;        // *W instructions (32-bit result, sign-extended)
+    logic         zext_a;      // Zba *.uw: operand A zero-extended from 32 bits
     // architectural operands
     logic [4:0]   rs1, rs2, rs3, rd;
     logic         rs1_en, rs2_en, rs3_en, rd_en;

@@ -104,7 +104,7 @@ module kz_decoder
         uop.msize = f3[1:0];
         illegal = f3[2];
       end
-      7'b0010011: begin // OP-IMM
+      7'b0010011: begin // OP-IMM (+ Zbb/Zbs immediate forms)
         uop.fu = FU_ALU; uop.imm = imm_i; uop.src2_imm = 1'b1; uop.rs1_en = 1'b1; uop.rd_en = (rd != 0);
         unique case (f3)
           3'b000: uop.op = ALU_ADD;
@@ -113,57 +113,139 @@ module kz_decoder
           3'b100: uop.op = ALU_XOR;
           3'b110: uop.op = ALU_OR;
           3'b111: uop.op = ALU_AND;
-          3'b001: begin uop.op = ALU_SLL; illegal = (instr[31:26] != 6'b000000); end
+          3'b001: begin
+            unique casez (instr[31:20])
+              12'b000000_??????: uop.op = ALU_SLL;
+              12'b001010_??????: uop.op = ALU_BSET;    // bseti
+              12'b010010_??????: uop.op = ALU_BCLR;    // bclri
+              12'b011010_??????: uop.op = ALU_BINV;    // binvi
+              12'h600:           uop.op = ALU_CLZ;
+              12'h601:           uop.op = ALU_CTZ;
+              12'h602:           uop.op = ALU_CPOP;
+              12'h604:           uop.op = ALU_SEXTB;
+              12'h605:           uop.op = ALU_SEXTH;
+              default:           illegal = 1'b1;
+            endcase
+          end
           3'b101: begin
-            uop.op = instr[30] ? ALU_SRA : ALU_SRL;
-            illegal = (instr[31] != 1'b0) || (instr[29:26] != 4'b0000);
+            unique casez (instr[31:20])
+              12'b000000_??????: uop.op = ALU_SRL;
+              12'b010000_??????: uop.op = ALU_SRA;
+              12'b011000_??????: uop.op = ALU_ROR;     // rori
+              12'b010010_??????: uop.op = ALU_BEXT;    // bexti
+              12'h287:           uop.op = ALU_ORCB;
+              12'h6B8:           uop.op = ALU_REV8;
+              default:           illegal = 1'b1;
+            endcase
           end
           default: ;
         endcase
       end
-      7'b0011011: begin // OP-IMM-32
+      7'b0011011: begin // OP-IMM-32 (+ slli.uw, clzw/ctzw/cpopw, roriw)
         uop.fu = FU_ALU; uop.imm = imm_i; uop.src2_imm = 1'b1; uop.rs1_en = 1'b1; uop.rd_en = (rd != 0);
         uop.word = 1'b1;
         unique case (f3)
           3'b000: uop.op = ALU_ADD;
-          3'b001: begin uop.op = ALU_SLL; illegal = (f7 != 7'b0000000); end
+          3'b001: begin
+            unique casez (instr[31:20])
+              12'b0000000_?????: uop.op = ALU_SLL;
+              12'b000010_??????: begin uop.op = ALU_SLL; uop.word = 1'b0; uop.zext_a = 1'b1; end  // slli.uw
+              12'h600:           uop.op = ALU_CLZ;     // clzw
+              12'h601:           uop.op = ALU_CTZ;     // ctzw
+              12'h602:           uop.op = ALU_CPOP;    // cpopw
+              default:           illegal = 1'b1;
+            endcase
+          end
           3'b101: begin
-            uop.op = instr[30] ? ALU_SRA : ALU_SRL;
-            illegal = (f7 != 7'b0000000) && (f7 != 7'b0100000);
+            unique case (f7)
+              7'b0000000: uop.op = ALU_SRL;
+              7'b0100000: uop.op = ALU_SRA;
+              7'b0110000: uop.op = ALU_ROR;            // roriw
+              default:    illegal = 1'b1;
+            endcase
           end
           default: illegal = 1'b1;
         endcase
       end
-      7'b0110011, 7'b0111011: begin // OP / OP-32
+      7'b0110011, 7'b0111011: begin // OP / OP-32 (+ M, Zba, Zbb, Zbs)
+        logic op32;
+        op32 = opc[3];
         uop.rs1_en = 1'b1; uop.rs2_en = 1'b1; uop.rd_en = (rd != 0);
-        uop.word = opc[3];
-        if (f7 == 7'b0000001) begin
-          uop.fu = f3[2] ? FU_DIV : FU_MUL;
-          uop.op = {2'b00, f3};
-          if (opc[3] && (f3 == 3'b001 || f3 == 3'b010 || f3 == 3'b011)) illegal = 1'b1;
-        end else if (f7 == 7'b0000000) begin
-          uop.fu = FU_ALU;
-          unique case (f3)
-            3'b000: uop.op = ALU_ADD;
-            3'b001: uop.op = ALU_SLL;
-            3'b010: begin uop.op = ALU_SLT;  illegal = opc[3]; end
-            3'b011: begin uop.op = ALU_SLTU; illegal = opc[3]; end
-            3'b100: begin uop.op = ALU_XOR;  illegal = opc[3]; end
-            3'b101: uop.op = ALU_SRL;
-            3'b110: begin uop.op = ALU_OR;   illegal = opc[3]; end
-            3'b111: begin uop.op = ALU_AND;  illegal = opc[3]; end
-            default: ;
-          endcase
-        end else if (f7 == 7'b0100000) begin
-          uop.fu = FU_ALU;
-          unique case (f3)
-            3'b000: uop.op = ALU_SUB;
-            3'b101: uop.op = ALU_SRA;
-            default: illegal = 1'b1;
-          endcase
-        end else begin
-          illegal = 1'b1;
-        end
+        uop.word = op32;
+        uop.fu = FU_ALU;
+        unique case (f7)
+          7'b0000001: begin                              // M
+            uop.fu = f3[2] ? FU_DIV : FU_MUL;
+            uop.op = {3'b000, f3};
+            if (op32 && (f3 == 3'b001 || f3 == 3'b010 || f3 == 3'b011)) illegal = 1'b1;
+          end
+          7'b0000000: begin
+            unique case (f3)
+              3'b000: uop.op = ALU_ADD;
+              3'b001: uop.op = ALU_SLL;
+              3'b010: begin uop.op = ALU_SLT;  illegal = op32; end
+              3'b011: begin uop.op = ALU_SLTU; illegal = op32; end
+              3'b100: begin uop.op = ALU_XOR;  illegal = op32; end
+              3'b101: uop.op = ALU_SRL;
+              3'b110: begin uop.op = ALU_OR;   illegal = op32; end
+              3'b111: begin uop.op = ALU_AND;  illegal = op32; end
+              default: ;
+            endcase
+          end
+          7'b0100000: begin
+            unique case (f3)
+              3'b000: uop.op = ALU_SUB;
+              3'b101: uop.op = ALU_SRA;
+              3'b111: begin uop.op = ALU_ANDN; illegal = op32; end
+              3'b110: begin uop.op = ALU_ORN;  illegal = op32; end
+              3'b100: begin uop.op = ALU_XNOR; illegal = op32; end
+              default: illegal = 1'b1;
+            endcase
+          end
+          7'b0000101: begin                              // Zbb min/max
+            illegal = op32;
+            unique case (f3)
+              3'b110: uop.op = ALU_MAX;
+              3'b111: uop.op = ALU_MAXU;
+              3'b100: uop.op = ALU_MIN;
+              3'b101: uop.op = ALU_MINU;
+              default: illegal = 1'b1;
+            endcase
+          end
+          7'b0010000: begin                              // Zba shNadd[.uw]
+            uop.word = 1'b0; uop.zext_a = op32;
+            unique case (f3)
+              3'b010: uop.op = ALU_SH1ADD;
+              3'b100: uop.op = ALU_SH2ADD;
+              3'b110: uop.op = ALU_SH3ADD;
+              default: illegal = 1'b1;
+            endcase
+          end
+          7'b0000100: begin                              // add.uw, zext.h (OP-32 only)
+            uop.word = 1'b0;
+            if (op32 && f3 == 3'b000) begin uop.op = ALU_ADD; uop.zext_a = 1'b1; end
+            else if (op32 && f3 == 3'b100 && rs2 == 5'd0) begin uop.op = ALU_ZEXTH; uop.rs2_en = 1'b0; end
+            else illegal = 1'b1;
+          end
+          7'b0110000: begin                              // rol/ror[w]
+            unique case (f3)
+              3'b001: uop.op = ALU_ROL;
+              3'b101: uop.op = ALU_ROR;
+              default: illegal = 1'b1;
+            endcase
+          end
+          7'b0100100: begin                              // Zbs bclr/bext
+            illegal = op32;
+            unique case (f3)
+              3'b001: uop.op = ALU_BCLR;
+              3'b101: uop.op = ALU_BEXT;
+              default: illegal = 1'b1;
+            endcase
+          end
+          7'b0110100: begin uop.op = ALU_BINV; illegal = op32 || (f3 != 3'b001); end
+          7'b0010100: begin uop.op = ALU_BSET; illegal = op32 || (f3 != 3'b001); end
+          default: illegal = 1'b1;
+        endcase
       end
       7'b0001111: begin // MISC-MEM
         uop.fu = FU_SYS;
