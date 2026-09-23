@@ -104,6 +104,14 @@ module kz_csr
   // ---------------------------------------------------------------- read
   logic        exists;
   logic [63:0] rd;
+  // Simulation-only co-simulation mode (+cosim-counters): cycle/mcycle read
+  // as instret, like Spike, so timing-dependent code compares bit-exactly.
+  logic        cosim_ctr;
+`ifdef KZ_TRACE
+  initial cosim_ctr = $test$plusargs("cosim-counters");
+`else
+  assign cosim_ctr = 1'b0;
+`endif
   always_comb begin
     exists = 1'b1;
     rd = '0;
@@ -111,7 +119,7 @@ module kz_csr
       12'h001: rd = {59'd0, fflags};
       12'h002: rd = {61'd0, frm_r};
       12'h003: rd = {56'd0, frm_r, fflags};
-      12'hC00: rd = mcycle;
+      12'hC00: rd = cosim_ctr ? minstret : mcycle;
       12'hC01: rd = mtime;
       12'hC02: rd = minstret;
       12'b1100_000?_????: rd = '0;      // hpmcounter3..31 (C03..C1F)
@@ -145,7 +153,7 @@ module kz_csr
       12'b0011_1011_????: rd = '0;                             // pmpaddr0..15
       12'b0011_1100_????, 12'b0011_1101_????, 12'b0011_1110_????: rd = '0; // pmpaddr16..63
       12'b0011_1010_????: begin rd = '0; exists = !c_addr[0]; end       // pmpcfg (even only)
-      12'hB00: rd = mcycle;
+      12'hB00: rd = cosim_ctr ? minstret : mcycle;
       12'hB02: rd = minstret;
       12'b1011_000?_????: rd = '0;      // mhpmcounter3..31
       12'b0011_001?_????: rd = '0;      // mhpmevent3..31 (0x323..0x33F)

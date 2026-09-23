@@ -407,19 +407,72 @@ package kz_pkg;
     logic        tsr;
   } csr_state_t;
 
-  // Cache-line memory port (I$ refill, D$ refill/writeback)
+  // Cache-line memory port (I$ refill, D$ refill/writeback, L2 <-> DRAM).
+  // A request is accepted in the cycle gnt is high.  Reads return exactly
+  // one response carrying the request id; writes are posted (no response).
+  // The accepting level applies requests in acceptance order, so a write
+  // followed by a read of the same line always returns the written data.
+  localparam int MID_W = 6;                    // request id width
+  localparam logic [MID_W-1:0] MID_IC = 6'h00; // I$ ids: 0x00..0x0F
+  localparam logic [MID_W-1:0] MID_DC = 6'h10; // D$ ids: 0x10..0x1F (MSHR index)
   typedef struct packed {
-    logic         valid;
-    logic         we;
-    logic [55:0]  addr;
-    logic [511:0] wdata;
+    logic             valid;
+    logic             we;
+    logic [MID_W-1:0] id;
+    logic [55:0]      addr;
+    logic [511:0]     wdata;
   } line_req_t;
 
   typedef struct packed {
-    logic         gnt;
-    logic         rvalid;      // read data valid / write acknowledge
-    logic [511:0] rdata;
+    logic             gnt;
+    logic             rvalid;      // read data valid
+    logic [MID_W-1:0] rid;
+    logic [511:0]     rdata;
   } line_rsp_t;
+
+  // Memory hierarchy sizes (see rtl/kz_memsys.sv, rtl/kz_l2.sv, rtl/kz_dcache.sv)
+  localparam int L2_SETS    = 512;             // 512 sets x 8 ways x 64 B = 256 KiB
+  localparam int L2_WAYS    = 8;
+  localparam int L2_LAT     = 10;              // L2 hit: request accept -> response (cycles)
+  localparam int L2_MSHR    = 16;
+  localparam int DC_MSHR    = 16;              // D$ outstanding line misses
+  localparam int DC_LMQ     = MEMQ_SIZE / 2;   // parked load misses (non-blocking loads)
+  localparam int DC_PF_ENT  = 16;              // stride prefetcher table entries
+
+  // Simulation statistics (DPI kz_stat, names in tb/tb_main.cpp)
+  localparam int ST_IC_ACC      = 0;   // I$ fetch-block lookups that delivered
+  localparam int ST_IC_MISS     = 1;   // I$ refills
+  localparam int ST_IC_STALL    = 2;   // cycles fetch waited on an I$ refill
+  localparam int ST_DC_LD       = 3;   // loads looked up in the D$ (first M cycle)
+  localparam int ST_DC_LD_MISS  = 4;   // load primary misses (MSHR allocated)
+  localparam int ST_DC_LD_MERGE = 5;   // load secondary misses (merged into an MSHR)
+  localparam int ST_DC_ST_MISS  = 6;   // store / AMO misses
+  localparam int ST_DC_PTW_MISS = 7;   // page-table-walker misses
+  localparam int ST_DC_WB       = 8;   // dirty line writebacks
+  localparam int ST_LSU_MSTALL  = 9;   // cycles the LSU M stage stalled on a D$ miss
+  localparam int ST_LMQ_FULL    = 10;  // cycles a load miss could not park
+  localparam int ST_ROB_MEM     = 11;  // no-commit cycles with an unfinished load/store at ROB head
+  localparam int ST_ROB_STALL   = 12;  // no-commit cycles
+  localparam int ST_L2_RD       = 13;
+  localparam int ST_L2_RD_MISS  = 14;
+  localparam int ST_L2_WR       = 15;
+  localparam int ST_L2_WR_MISS  = 16;
+  localparam int ST_DRAM_RD     = 17;
+  localparam int ST_DRAM_WR     = 18;
+  localparam int ST_PF_ISSUE    = 19;  // prefetches sent to the next level
+  localparam int ST_PF_USEFUL   = 20;  // first demand hit on a prefetched line
+  localparam int ST_PF_LATE     = 21;  // demand miss merged into an in-flight prefetch
+  localparam int ST_DC_MSHR_FULL= 22;  // cycles a miss waited for a free MSHR
+  localparam int ST_L2_RD_MERGE = 23;  // L2 read merged into a pending L2 miss
+
+  // Run-time "chicken bits" for the memory hierarchy (simulator plusargs
+  // +no-l2 +no-nb +no-pf +pf-dist=N), so one build covers every ablation point.
+  typedef struct packed {
+    logic l2_off;      // bypass the L2 (L1s talk to DRAM directly)
+    logic nb_off;      // blocking loads: a D$ load miss stalls the LSU
+    logic pf_off;      // D$ prefetcher disabled
+    logic [3:0] pf_dist; // prefetch distance in lines (+pf-dist=, default 8)
+  } mem_cfg_t;
 
   // Uncached IO port (dword-aligned address, byte lanes)
   typedef struct packed {

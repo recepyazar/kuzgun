@@ -266,6 +266,7 @@ module kz_frontend
   always_comb begin
     mem_req = '0;
     mem_req.valid = (rf_st == R_REQ);
+    mem_req.id    = MID_IC;
     mem_req.addr  = {rf_addr[55:6], 6'd0};
   end
 
@@ -390,4 +391,12 @@ module kz_frontend
       end
     end
   end
+`ifdef KZ_TRACE
+  import "DPI-C" function void kz_stat(input int id, input int n);
+  always_ff @(posedge clk) if (rst_n) begin
+    if (do_fetch) kz_stat(ST_IC_ACC, 1);
+    if (rf_st == R_IDLE && start_refill && !redirect.valid && !ic_flush) kz_stat(ST_IC_MISS, 1);
+    if (rf_st != R_IDLE && !rf_drop) kz_stat(ST_IC_STALL, 1);
+  end
+`endif
 endmodule

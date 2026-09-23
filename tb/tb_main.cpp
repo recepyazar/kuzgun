@@ -46,6 +46,35 @@ extern "C" void kz_mem_write(long long addr, long long data, char mask) {
     if ((mask >> b) & 1) dram[a - DRAM_BASE + b] = (uint8_t)((uint64_t)data >> (8 * b));
 }
 static int finish_code = -1;
+// memory-system statistics (ids: ST_* in rtl/kz_pkg.sv)
+static uint64_t st[64];
+extern "C" void kz_stat(int id, int n) { if (id >= 0 && id < 64) st[id] += (uint64_t)n; }
+enum { IC_ACC, IC_MISS, IC_STALL, DC_LD, DC_LD_MISS, DC_LD_MERGE, DC_ST_MISS, DC_PTW_MISS, DC_WB,
+       LSU_MSTALL, LMQ_FULL, ROB_MEM, ROB_STALL, L2_RD, L2_RD_MISS, L2_WR, L2_WR_MISS, DRAM_RD,
+       DRAM_WR, PF_ISSUE, PF_USEFUL, PF_LATE, DC_MSHR_FULL, L2_RD_MERGE };
+static void print_mem_stats(uint64_t inst, uint64_t cycles) {
+  auto mpki = [&](uint64_t x) { return inst ? 1000.0 * x / inst : 0.0; };
+  auto pct = [](uint64_t a, uint64_t b) { return b ? 100.0 * a / b : 0.0; };
+  printf("[kuzgun] I$: misses=%llu (MPKI %.2f) refill-wait cycles=%llu\n", (unsigned long long)st[IC_MISS],
+         mpki(st[IC_MISS]), (unsigned long long)st[IC_STALL]);
+  printf("[kuzgun] D$: loads=%llu miss=%llu (%.2f%%, MPKI %.2f) merged=%llu st-miss=%llu ptw-miss=%llu "
+         "writebacks=%llu mshr-full cycles=%llu\n",
+         (unsigned long long)st[DC_LD], (unsigned long long)st[DC_LD_MISS], pct(st[DC_LD_MISS], st[DC_LD]),
+         mpki(st[DC_LD_MISS]), (unsigned long long)st[DC_LD_MERGE], (unsigned long long)st[DC_ST_MISS],
+         (unsigned long long)st[DC_PTW_MISS], (unsigned long long)st[DC_WB], (unsigned long long)st[DC_MSHR_FULL]);
+  printf("[kuzgun] LSU: M-stage miss-stall cycles=%llu lmq-full cycles=%llu | ROB no-commit=%llu (%.1f%%), "
+         "mem op at head=%llu (%.1f%%)\n",
+         (unsigned long long)st[LSU_MSTALL], (unsigned long long)st[LMQ_FULL], (unsigned long long)st[ROB_STALL],
+         pct(st[ROB_STALL], cycles), (unsigned long long)st[ROB_MEM], pct(st[ROB_MEM], cycles));
+  if (st[L2_RD] || st[L2_WR])
+    printf("[kuzgun] L2: reads=%llu miss=%llu (%.2f%%) merged=%llu writes=%llu write-miss=%llu\n",
+           (unsigned long long)st[L2_RD], (unsigned long long)st[L2_RD_MISS], pct(st[L2_RD_MISS], st[L2_RD]),
+           (unsigned long long)st[L2_RD_MERGE], (unsigned long long)st[L2_WR], (unsigned long long)st[L2_WR_MISS]);
+  printf("[kuzgun] DRAM: reads=%llu writes=%llu | prefetch issued=%llu useful=%llu (%.1f%%) late=%llu\n",
+         (unsigned long long)st[DRAM_RD], (unsigned long long)st[DRAM_WR], (unsigned long long)st[PF_ISSUE],
+         (unsigned long long)st[PF_USEFUL], pct(st[PF_USEFUL], st[PF_ISSUE]), (unsigned long long)st[PF_LATE]);
+}
+
 extern "C" void kz_finish(int code) {
   if ((code & 0xffff) == 0x5555) finish_code = 0;
   else if ((code & 0xffff) == 0x3333) finish_code = (code >> 16) ? (code >> 16) : 1;
@@ -182,6 +211,7 @@ int main(int argc, char **argv) {
            inst ? 1000.0 * brm / inst : 0.0);
     printf("[kuzgun] indirect/ret=%llu mispredicts=%llu decode-redirects=%llu\n",
            (unsigned long long)jr, (unsigned long long)jrm, (unsigned long long)top->perf_dec_redirect);
+    print_mem_stats(inst, cycles);
   }
   delete top;
   return rc == 0 ? 0 : 1;

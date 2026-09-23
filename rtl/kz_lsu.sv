@@ -6,6 +6,11 @@
 //   M : D-cache access with byte-granular store-to-load forwarding,
 //       uncached IO loads, LR/SC/AMO (executed non-speculatively at ROB head
 //       with an empty store queue)
+//   LMQ: a plain load that misses the D$ leaves M and parks here together
+//       with its store-forwarding snapshot and the MSHR fetching its line;
+//       it picks its dword from the D$ fill bus and writes back later, so
+//       younger loads keep hitting (hit-under-miss) and missing
+//       (miss-under-miss) behind it.  Disabled by mem_cfg.nb_off.
 //   STQ: in-order FIFO; committed stores drain to D-cache or IO bus
 // ============================================================================
 module kz_lsu
@@ -13,6 +18,7 @@ module kz_lsu
 (
   input  logic               clk,
   input  logic               rst_n,
+  input  mem_cfg_t           mem_cfg,
   input  logic               flush,
   input  logic [ROB_W-1:0]   rob_head,
   // dispatch
@@ -39,6 +45,16 @@ module kz_lsu
   output logic [55:0]        dc_ld_addr,
   input  logic               dc_ld_hit,
   input  logic [63:0]        dc_ld_data,
+  input  logic               dc_ld_mshr_v,
+  input  logic [$clog2(DC_MSHR)-1:0] dc_ld_mshr,
+  input  logic               dc_ld_mshr_new,
+  input  logic               dc_ld_mshr_pf,
+  input  logic               dc_fill_v,
+  input  logic [$clog2(DC_MSHR)-1:0] dc_fill_id,
+  input  logic [511:0]       dc_fill_data,
+  output logic               dc_pf_req,
+  output logic [49:0]        dc_pf_line,
+  input  logic               dc_pf_gnt,
   output dc_st_req_t         dc_st,
   input  logic               dc_st_done,
   // IO bus
@@ -99,6 +115,40 @@ module kz_lsu
 
   logic        resv_v;
   logic [55:0] resv_a;
+
+  // ------------------------------------------------------------------ LMQ (parked load misses)
+  localparam int LQ  = DC_LMQ;
+  localparam int LQW = $clog2(LQ);
+  localparam int DMW = $clog2(DC_MSHR);
+  logic            l_v   [LQ];
+  logic            l_hd  [LQ];     // data captured from the fill bus
+  uop_t            l_u   [LQ];
+  logic [5:0]      l_off [LQ];
+  logic [63:0]     l_fd  [LQ];     // store-forwarding snapshot
+  logic [7:0]      l_fm  [LQ];
+  logic [DMW-1:0]  l_m   [LQ];
+  logic [63:0]     l_d   [LQ];
+  // Write-back choice: an entry that already holds its data, else an entry
+  // whose line is on the fill bus this cycle (written back straight from it).
+  logic            l_free_v, l_wb_v, l_hdv, l_fbv;
+  logic [LQW-1:0]  l_free_i, l_wb_i, l_hdi, l_fbi;
+  always_comb begin
+    l_free_v = 1'b0; l_free_i = '0; l_hdv = 1'b0; l_hdi = '0; l_fbv = 1'b0; l_fbi = '0;
+    for (int i = LQ - 1; i >= 0; i--) begin
+      if (!l_v[i]) begin l_free_v = 1'b1; l_free_i = LQW'(i); end
+      if (l_v[i] && l_hd[i]) begin l_hdv = 1'b1; l_hdi = LQW'(i); end
+      if (l_v[i] && !l_hd[i] && dc_fill_v && l_m[i] == dc_fill_id) begin l_fbv = 1'b1; l_fbi = LQW'(i); end
+    end
+    l_wb_v = l_hdv || l_fbv;
+    l_wb_i = l_hdv ? l_hdi : l_fbi;
+  end
+  logic [63:0] l_res;
+  always_comb begin
+    logic [63:0] raw, dw;
+    dw = l_hdv ? l_d[l_wb_i] : dc_fill_data[l_off[l_wb_i][5:3]*64 +: 64];
+    for (int b = 0; b < 8; b++) raw[b*8 +: 8] = l_fm[l_wb_i][b] ? l_fd[l_wb_i][b*8 +: 8] : dw[b*8 +: 8];
+    l_res = fmt_load(raw, l_off[l_wb_i][2:0], l_u[l_wb_i].msize, l_u[l_wb_i].munsigned, l_u[l_wb_i].rd_fp);
+  end
 
   // D-TLB fault latch
   logic        pf_v;
@@ -207,6 +257,14 @@ module kz_lsu
   assign a_go = av && !a_stall;
 
   assign ptw_req.valid = av && a_need_ptw && !flush;
+
+  // ------------------------------------------------------------------ stride prefetcher
+  kz_dpf u_dpf (
+    .clk, .rst_n, .en(!mem_cfg.pf_off), .pdist(mem_cfg.pf_dist),
+    .t_valid(av && a_go && !a_exc && !a_io && (au.op == MEM_LOAD || au.op == MEM_STORE) && !flush),
+    .t_pc(au.pc), .t_pa(a_pa),
+    .pf_req(dc_pf_req), .pf_line(dc_pf_line), .pf_gnt(dc_pf_gnt)
+  );
   assign ptw_req.vpn   = va[38:12];
 
   // ------------------------------------------------------------------ M stage (comb)
@@ -240,8 +298,15 @@ module kz_lsu
   logic        m_sc_ok;
   logic [63:0] amo_old, amo_new;
 
-  assign dc_ld_req  = mv && !m_io;
+  logic m_full_fwd;
+  assign m_full_fwd = &(fwd_mask | ~m_bmask);
+  assign dc_ld_req  = mv && !m_io && (mu.op == MEM_AMO || mu.op == MEM_LR || (mu.op == MEM_LOAD && !m_full_fwd));
   assign dc_ld_addr = m_pa;
+
+  // a parked load writing back takes the WB port; a plain load in M waits
+  logic m_blocked;
+  assign m_blocked = l_wb_v && !m_io && !is_amo_like_m(mu);
+  logic m_park;         // plain load miss leaves M for the LMQ
 
   always_comb begin
     for (int b = 0; b < 8; b++)
@@ -286,7 +351,7 @@ module kz_lsu
 
   // D-cache store port: SC / AMO from M, else STQ drain
   logic m_wr;    // M-stage wants to write
-  assign m_wr = mv && ((mu.op == MEM_AMO && dc_ld_hit) || (mu.op == MEM_SC && m_sc_ok));
+  assign m_wr = mv && !m_blocked && ((mu.op == MEM_AMO && dc_ld_hit) || (mu.op == MEM_SC && m_sc_ok));
 
   logic drain_v;
   logic [STQ_W-1:0] dh;
@@ -330,7 +395,7 @@ module kz_lsu
       unique case (mu.op)
         MEM_LOAD, MEM_LR: begin
           if (m_io) m_done = m_io_sent && io_rsp.rvalid && !io_st_wait;
-          else      m_done = dc_ld_hit || (&(fwd_mask | ~m_bmask));
+          else      m_done = dc_ld_hit || m_full_fwd;
           m_res = fmt_load(m_raw, m_pa[2:0], mu.msize, mu.munsigned, mu.rd_fp);
         end
         MEM_SC: begin
@@ -343,25 +408,36 @@ module kz_lsu
         end
         default: ;
       endcase
+      if (m_blocked) m_done = 1'b0;
     end
   end
-  assign m_stall = mv && !m_done;
+  assign m_park  =mv && !m_io && mu.op == MEM_LOAD && !m_done && !mem_cfg.nb_off &&
+                   dc_ld_mshr_v && l_free_v && LQ > 0;
+  assign m_stall = mv && !m_done && !m_park;
   assign head_locked = mv && (m_io || is_amo_like_m(mu));
 
   function automatic logic is_amo_like_m(input uop_t u);
     return (u.op == MEM_LR) || (u.op == MEM_SC) || (u.op == MEM_AMO);
   endfunction
 
-  assign wb.valid   = mv && m_done && !flush;
-  assign wb.pdst    = mu.pdst;
-  assign wb.wen     = mu.rd_en;
-  assign wb.data    = m_res;
-  assign wb.rob_idx = mu.rob_idx;
-
   always_comb begin
+    wb = '0;
     cmpl_m = '0;
-    cmpl_m.valid   = mv && m_done && !flush;
-    cmpl_m.rob_idx = mu.rob_idx;
+    if (l_wb_v) begin
+      wb.valid   = !flush;
+      wb.pdst    = l_u[l_wb_i].pdst;
+      wb.wen     = l_u[l_wb_i].rd_en;
+      wb.data    = l_res;
+      wb.rob_idx = l_u[l_wb_i].rob_idx;
+    end else begin
+      wb.valid   = mv && m_done && !flush;
+      wb.pdst    = mu.pdst;
+      wb.wen     = mu.rd_en;
+      wb.data    = m_res;
+      wb.rob_idx = mu.rob_idx;
+    end
+    cmpl_m.valid   = wb.valid;
+    cmpl_m.rob_idx = wb.rob_idx;
   end
   always_comb begin
     cmpl_a = '0;
@@ -408,7 +484,26 @@ module kz_lsu
       resv_v <= 1'b0; resv_a <= '0;
       pf_v <= 1'b0; pf_vpn <= '0; pf_is_pf <= 1'b0;
       io_st_wait <= 1'b0;
+      for (int i = 0; i < LQ; i++) begin l_v[i] <= 1'b0; l_hd[i] <= 1'b0; end
     end else begin
+      // ---------------- LMQ ----------------
+      for (int i = 0; i < LQ; i++)
+        if (l_v[i] && !l_hd[i] && dc_fill_v && l_m[i] == dc_fill_id) begin
+          l_hd[i] <= 1'b1;
+          l_d[i]  <= dc_fill_data[l_off[i][5:3]*64 +: 64];
+        end
+      if (l_wb_v) l_v[l_wb_i] <= 1'b0;
+      if (m_park && !flush) begin
+        l_v[l_free_i]   <= 1'b1;
+        l_hd[l_free_i]  <= 1'b0;
+        l_u[l_free_i]   <= mu;
+        l_off[l_free_i] <= m_pa[5:0];
+        l_fd[l_free_i]  <= fwd_data;
+        l_fm[l_free_i]  <= fwd_mask;
+        l_m[l_free_i]   <= dc_ld_mshr;
+      end
+      if (flush) for (int i = 0; i < LQ; i++) l_v[i] <= 1'b0;
+
       // ---------------- PTW fault latch ----------------
       if (ptw_rsp.valid && ptw_rsp.is_d && (ptw_rsp.pf || ptw_rsp.af)) begin
         pf_v <= 1'b1; pf_vpn <= ptw_rsp.vpn; pf_is_pf <= ptw_rsp.pf;
@@ -492,7 +587,7 @@ module kz_lsu
         // ---------------- M stage ----------------
         if (av && a_go && !a_exc && au.op != MEM_STORE) begin
           mv <= 1'b1; mu <= au; m_pa <= a_pa; m_io <= a_io; m_wdata <= a_rs2; m_io_sent <= 1'b0;
-        end else if (mv && m_done) begin
+        end else if (mv && (m_done || m_park)) begin
           mv <= 1'b0;
         end
         if (mv && m_io && io_req.valid && !io_req.we && io_rsp.gnt) m_io_sent <= 1'b1;
@@ -505,4 +600,22 @@ module kz_lsu
       end
     end
   end
+`ifdef KZ_TRACE
+  import "DPI-C" function void kz_stat(input int id, input int n);
+  logic m_counted;     // miss of the load in M already counted
+  always_ff @(posedge clk) begin
+    if (!rst_n || flush || (av && a_go && !a_exc && au.op != MEM_STORE)) m_counted <= 1'b0;
+    else if (dc_ld_req && dc_ld_mshr_v) m_counted <= 1'b1;
+  end
+  always_ff @(posedge clk) if (rst_n && !flush) begin
+    if (av && a_go && !a_exc && au.op == MEM_LOAD && !a_io) kz_stat(ST_DC_LD, 1);
+    if (mv && !m_io && m_stall) kz_stat(ST_LSU_MSTALL, 1);
+    if (dc_ld_req && dc_ld_mshr_v && !m_counted) begin
+      kz_stat(dc_ld_mshr_new ? ST_DC_LD_MISS : ST_DC_LD_MERGE, 1);
+      if (dc_ld_mshr_pf) kz_stat(ST_PF_LATE, 1);
+    end
+    if (dc_ld_req && !dc_ld_hit && !dc_ld_mshr_v) kz_stat(ST_DC_MSHR_FULL, 1);
+    if (mv && mu.op == MEM_LOAD && dc_ld_mshr_v && !l_free_v && !mem_cfg.nb_off) kz_stat(ST_LMQ_FULL, 1);
+  end
+`endif
 endmodule

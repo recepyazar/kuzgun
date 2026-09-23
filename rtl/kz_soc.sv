@@ -1,11 +1,12 @@
 // ============================================================================
-// Simulation SoC: core + DRAM model (DPI, fixed latency) + CLINT + UART
+// Simulation SoC: core + memory subsystem (L2 + DRAM model) + CLINT + UART
 // (16550 subset) + PLIC stub.
 // ============================================================================
 module kz_soc
   import kz_pkg::*;
 #(
-  parameter int MEM_LAT = 12,
+  parameter int MEM_LAT = 100,     // DRAM latency in core cycles (+mem-lat=)
+  parameter int MEM_II  = 4,       // cycles per 64 B line transfer (+mem-ii=)
   parameter int RTC_DIV = 100      // cycles per mtime tick (100 MHz core, 1 MHz timebase)
 ) (
   input  logic        clk,
@@ -21,8 +22,6 @@ module kz_soc
   output logic [63:0] perf_jalr_misp,
   output logic [63:0] perf_dec_redirect
 );
-  import "DPI-C" function longint kz_mem_read(input longint addr);
-  import "DPI-C" function void    kz_mem_write(input longint addr, input longint data, input byte mask);
   import "DPI-C" function void    kz_uart_putc(input byte c);
   import "DPI-C" function void    kz_finish(input int code);
 
@@ -34,8 +33,31 @@ module kz_soc
   logic [63:0]  mtime, mtimecmp;
   perf_t        perf;
 
+  // Run-time memory-system knobs (plusargs):
+  //   +mem-lat=N  DRAM latency, request accept -> data (default MEM_LAT)
+  //   +mem-ii=N   cycles per 64 B DRAM transfer (default MEM_II)
+  //   +no-l2 +no-nb +no-pf   chicken bits, see mem_cfg_t
+  //   +pf-dist=N  prefetch distance in lines (1..15)
+  logic [15:0] mem_lat;
+  logic [7:0]  mem_ii;
+  mem_cfg_t    mem_cfg;
+  initial begin
+    int v;
+    mem_lat = 16'(MEM_LAT);
+    mem_ii  = 8'(MEM_II);
+    mem_cfg = '0;
+    if ($value$plusargs("mem-lat=%d", v)) mem_lat = 16'(v);
+    if ($value$plusargs("mem-ii=%d", v))  mem_ii  = 8'(v);
+    if ($test$plusargs("no-l2")) mem_cfg.l2_off = 1'b1;
+    if ($test$plusargs("no-nb")) mem_cfg.nb_off = 1'b1;
+    if ($test$plusargs("no-pf")) mem_cfg.pf_off = 1'b1;
+    mem_cfg.pf_dist = 4'd8;
+    if ($value$plusargs("pf-dist=%d", v)) mem_cfg.pf_dist = 4'(v);
+  end
+
+
   kz_core u_core (
-    .clk, .rst_n,
+    .clk, .rst_n, .mem_cfg,
     .ic_req, .ic_rsp, .dc_req, .dc_rsp, .io_req, .io_rsp,
     .mtip, .msip, .meip(1'b0), .seip(1'b0), .mtime,
     .dbg_st_valid, .dbg_st_addr, .dbg_st_data, .perf
@@ -48,52 +70,11 @@ module kz_soc
   assign perf_jalr_misp    = perf.jalr_misp;
   assign perf_dec_redirect = perf.dec_redirect;
 
-  // ------------------------------------------------------------------ DRAM
-  typedef enum logic [1:0] { M_IDLE, M_BUSY, M_RESP } mst_e;
-  mst_e        mst;
-  logic        m_is_d, m_we;
-  logic [55:0] m_addr;
-  logic [511:0] m_wdata, m_rdata;
-  logic [7:0]  m_cnt;
-  logic        rr;
-
-  logic pick_d, ic_gnt, dc_gnt;
-  assign pick_d = dc_req.valid && (!ic_req.valid || rr);
-  assign ic_gnt = (mst == M_IDLE) && ic_req.valid && !pick_d;
-  assign dc_gnt = (mst == M_IDLE) && dc_req.valid && pick_d;
-  assign ic_rsp = '{gnt: ic_gnt, rvalid: (mst == M_RESP) && !m_is_d, rdata: m_rdata};
-  assign dc_rsp = '{gnt: dc_gnt, rvalid: (mst == M_RESP) &&  m_is_d, rdata: m_rdata};
-
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      mst <= M_IDLE; m_is_d <= 0; m_we <= 0; m_addr <= '0; m_wdata <= '0; m_rdata <= '0; m_cnt <= '0; rr <= 0;
-    end else begin
-      unique case (mst)
-        M_IDLE: if (ic_gnt || dc_gnt) begin
-          m_is_d  <= dc_gnt;
-          m_we    <= dc_gnt && dc_req.we;
-          m_addr  <= dc_gnt ? dc_req.addr : ic_req.addr;
-          m_wdata <= dc_req.wdata;
-          m_cnt   <= 8'(MEM_LAT);
-          rr      <= !dc_gnt;
-          mst     <= M_BUSY;
-        end
-        M_BUSY: begin
-          if (m_cnt == 0) begin
-            for (int i = 0; i < 8; i++) begin
-              logic [63:0] a;
-              a = {8'd0, m_addr[55:6], 6'd0} + 64'(i * 8);
-              if (m_we) kz_mem_write(a, m_wdata[i*64 +: 64], 8'hFF);
-              else      m_rdata[i*64 +: 64] <= kz_mem_read(a);
-            end
-            mst <= M_RESP;
-          end else m_cnt <= m_cnt - 1'b1;
-        end
-        M_RESP: mst <= M_IDLE;
-        default: mst <= M_IDLE;
-      endcase
-    end
-  end
+  // ------------------------------------------------------------------ memory
+  kz_memsys u_mem (
+    .clk, .rst_n, .cfg(mem_cfg), .mem_lat, .mem_ii,
+    .ic_req, .ic_rsp, .dc_req, .dc_rsp
+  );
 
   // ------------------------------------------------------------------ IO
   logic [15:0] rtc_div;

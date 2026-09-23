@@ -32,8 +32,8 @@ FPU_SRCS := \
 RTL_SRCS := \
   rtl/kz_pkg.sv rtl/kz_rvc_expand.sv rtl/kz_decoder.sv rtl/kz_tage_sc_l.sv rtl/kz_ittage.sv \
   rtl/kz_tlb.sv rtl/kz_ptw.sv rtl/kz_dcache.sv rtl/kz_frontend.sv rtl/kz_decode.sv \
-  rtl/kz_rename.sv rtl/kz_iq.sv rtl/kz_rob.sv rtl/kz_exu.sv rtl/kz_lsu.sv rtl/kz_csr.sv \
-  rtl/kz_fpu.sv rtl/kz_core.sv rtl/kz_soc.sv
+  rtl/kz_rename.sv rtl/kz_iq.sv rtl/kz_rob.sv rtl/kz_exu.sv rtl/kz_dpf.sv rtl/kz_lsu.sv rtl/kz_csr.sv \
+  rtl/kz_fpu.sv rtl/kz_core.sv rtl/kz_l2.sv rtl/kz_dram.sv rtl/kz_memsys.sv rtl/kz_soc.sv
 
 VFLAGS := --cc --exe --build -j 2 --top-module kz_soc -O3 --x-assign fast --x-initial fast \
   -Wno-fatal -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME \

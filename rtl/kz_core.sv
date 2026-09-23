@@ -6,6 +6,7 @@ module kz_core
 (
   input  logic         clk,
   input  logic         rst_n,
+  input  mem_cfg_t     mem_cfg,
   // memory ports
   output line_req_t    ic_req,
   input  line_rsp_t    ic_rsp,
@@ -339,15 +340,23 @@ module kz_core
   logic        ptw_m_req, ptw_m_gnt, ptw_m_rvalid;
   logic [63:0] ptw_m_addr, ptw_m_rdata;
   logic        dc_flush_req, dc_flush_done;
+  logic        dc_ld_mshr_v, dc_ld_mshr_new, dc_ld_mshr_pf, dc_fill_v;
+  logic [$clog2(DC_MSHR)-1:0] dc_ld_mshr, dc_fill_id;
+  logic [511:0] dc_fill_data;
+  logic        dc_pf_req, dc_pf_gnt;
+  logic [49:0] dc_pf_line;
 
   kz_lsu u_lsu (
-    .clk, .rst_n, .flush, .rob_head,
+    .clk, .rst_n, .mem_cfg, .flush, .rob_head,
     .enq_valid(enq_mem), .enq_uop(ds_uop), .enq_rdy(rn_rdy), .memq_free,
     .wk_valid, .wk_tag,
     .r_valid(lsu_r_valid), .r_uop(lsu_r_uop), .r_rs1(rd_op(lsu_r_uop.prs1)), .r_rs2(rd_op(lsu_r_uop.prs2)),
     .csr(csr), .tlb_flush,
     .ptw_req(ptw_d_req), .ptw_rsp(ptw_rsp),
     .dc_ld_req, .dc_ld_addr, .dc_ld_hit, .dc_ld_data,
+    .dc_ld_mshr_v, .dc_ld_mshr, .dc_ld_mshr_new, .dc_ld_mshr_pf,
+    .dc_fill_v, .dc_fill_id, .dc_fill_data,
+    .dc_pf_req, .dc_pf_line, .dc_pf_gnt,
     .dc_st(dc_st), .dc_st_done,
     .io_req, .io_rsp,
     .wb(wbb[WB_MEM]), .cmpl_a(cmpl[INT_PORTS + 2]), .cmpl_m(cmpl[INT_PORTS + 3]),
@@ -360,6 +369,9 @@ module kz_core
   kz_dcache u_dc (
     .clk, .rst_n,
     .ld_req(dc_ld_req), .ld_addr(dc_ld_addr), .ld_hit(dc_ld_hit), .ld_data(dc_ld_data),
+    .ld_mshr_v(dc_ld_mshr_v), .ld_mshr(dc_ld_mshr), .ld_mshr_new(dc_ld_mshr_new), .ld_mshr_pf(dc_ld_mshr_pf),
+    .fill_v(dc_fill_v), .fill_id(dc_fill_id), .fill_data(dc_fill_data),
+    .pf_req(dc_pf_req), .pf_line(dc_pf_line), .pf_gnt(dc_pf_gnt),
     .ptw_req(ptw_m_req), .ptw_addr(ptw_m_addr[55:0]), .ptw_gnt(ptw_m_gnt), .ptw_rvalid(ptw_m_rvalid),
     .ptw_rdata(ptw_m_rdata),
     .st(dc_st), .st_done(dc_st_done),
@@ -635,6 +647,13 @@ module kz_core
 `endif
 
 `ifdef KZ_TRACE
+  import "DPI-C" function void kz_stat(input int id, input int n);
+  always_ff @(posedge clk) if (rst_n) begin
+    if (commit_cnt == 0 && !t_valid) begin
+      kz_stat(ST_ROB_STALL, 1);
+      if (hd_valid[0] && !hd[0].done && hd[0].uop.fu == FU_MEM) kz_stat(ST_ROB_MEM, 1);
+    end
+  end
   import "DPI-C" function void kz_trace_commit(input longint pc, input int insn, input int rvc,
                                                input int rd_en, input int rd_fp, input int rd,
                                                input longint wdata, input int priv_lvl);
