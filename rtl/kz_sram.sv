@@ -11,6 +11,9 @@
 // kz_sram_dp : one read port + one write port (1R1W).  A read of the address
 //              written in the same cycle returns the OLD data (read-first);
 //              callers that care bypass the write themselves.
+// kz_sram_2r1w : two read ports + one write port, built from two 1R1W
+//              copies that share the write (the usual way to get a second
+//              read port); twice the storage of kz_sram_dp.
 //
 // wmask has NSLICE bits, each covering WIDTH/NSLICE bits.  Contents are not
 // reset (like a real SRAM); state that needs a reset or a flash clear
@@ -71,4 +74,27 @@ module kz_sram_dp #(
       mem[waddr] <= (mem[waddr] & ~m) | (wdata & m);
     end
   end
+endmodule
+
+module kz_sram_2r1w #(
+  parameter int DEPTH  = 64,
+  parameter int WIDTH  = 64
+) (
+  input  logic                     clk,
+  input  logic                     rea,
+  input  logic [$clog2(DEPTH)-1:0] raddra,
+  output logic [WIDTH-1:0]         rdataa,
+  input  logic                     reb,
+  input  logic [$clog2(DEPTH)-1:0] raddrb,
+  output logic [WIDTH-1:0]         rdatab,
+  input  logic                     we,
+  input  logic [$clog2(DEPTH)-1:0] waddr,
+  input  logic [WIDTH-1:0]         wdata
+);
+  kz_sram_dp #(.DEPTH(DEPTH), .WIDTH(WIDTH)) u_a (
+    .clk, .re(rea), .raddr(raddra), .rdata(rdataa), .we, .waddr, .wdata, .wmask(1'b1)
+  );
+  kz_sram_dp #(.DEPTH(DEPTH), .WIDTH(WIDTH)) u_b (
+    .clk, .re(reb), .raddr(raddrb), .rdata(rdatab), .we, .waddr, .wdata, .wmask(1'b1)
+  );
 endmodule

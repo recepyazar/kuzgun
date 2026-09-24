@@ -40,9 +40,9 @@ module kz_soc
   //   +pf-dist=N  prefetch distance in lines (1..15)
   //   +no-inb     blocking I$ (one refill at a time, no I-prefetch)
   //   +no-ipf     no I$ prefetch at all
-  //   +fdip       enable the fetch-directed (BTB run-ahead) I$ prefetcher
   //   +csr-flush-all  flush on every CSR write (the original behaviour)
   //   +no-ldwake  wake load consumers at write-back only (no early wakeup)
+  //   +bp-1rd     predictor arrays with one read port (updates compete with predictions)
   logic [15:0] mem_lat;
   logic [7:0]  mem_ii;
   mem_cfg_t    mem_cfg;
@@ -60,9 +60,9 @@ module kz_soc
     if ($value$plusargs("pf-dist=%d", v)) mem_cfg.pf_dist = 4'(v);
     if ($test$plusargs("no-inb")) mem_cfg.inb_off = 1'b1;
     if ($test$plusargs("no-ipf")) mem_cfg.ipf_off = 1'b1;
-    if ($test$plusargs("fdip")) mem_cfg.fdip_on = 1'b1;
     if ($test$plusargs("csr-flush-all")) mem_cfg.csr_flush_all = 1'b1;
     if ($test$plusargs("no-ldwake")) mem_cfg.ldwake_off = 1'b1;
+    if ($test$plusargs("bp-1rd")) mem_cfg.bp_1rd = 1'b1;
   end
 
 

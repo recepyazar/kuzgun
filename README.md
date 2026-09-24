@@ -10,10 +10,14 @@ virtual memory and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.
 * Unified int/FP physical register file, 64-entry ROB (2W), early wakeup,
   full bypass network
 * Memory hierarchy: non-blocking 16 KiB I$ (8 fills in flight, next-line
-  prefetch, optional fetch-directed prefetch) + non-blocking 16 KiB D$ (16 MSHRs, hit-under-miss /
+  prefetch) + non-blocking 16 KiB D$ (16 MSHRs, hit-under-miss /
   miss-under-miss, stride prefetcher) + 256 KiB shared non-blocking L2, in
   front of a 100-cycle DRAM model; every feature can be switched off at run
   time for ablation studies
+* **All cache and predictor arrays are synchronous SRAMs** behind generic
+  wrappers (`rtl/kz_sram.sv`: 1RW, 1R1W, 2R1W), at the same IPC as the
+  earlier flop-array model; loads wake their consumers early (3-cycle
+  load-to-use) without replay
 * FPU: OpenHW/PULP [CVFPU (fpnew)](https://github.com/openhwgroup/cvfpu),
   vendored in `third_party/cvfpu`
 * Verified commit-for-commit against Spike on riscv-tests
@@ -28,7 +32,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the microarchitecture.
 | riscv-tests rv64ui/um/ua/uf/ud/uc/uzba/uzbb/uzbs/mi/si, physical + virtual (302 tests) | 299 commit-for-commit identical to Spike; 3 benign differences (`marchid`=0 vs Spike's 5; a spurious SC failure in Spike in `lrsc` p/v) |
 | riscv-tests benchmarks + CoreMark | all pass (CoreMark CRCs match the reference values; CoreMark's own "Errors detected" line only reflects its ≥10 s rule for official runs) |
 | riscv-tests benchmarks + CoreMark (`rv64gc` and `rv64gc_zba_zbb_zbs` builds) and the memory microbenchmarks | all pass; commit logs identical to Spike from the first to the last instruction (run with `+cosim-counters`) |
-| ISA tests with every memory-hierarchy feature switched off (`+no-l2 +no-nb +no-pf +no-inb`) | same 299 / 302 result |
+| ISA tests with every optional feature switched off (`+no-l2 +no-nb +no-pf +no-inb +no-ldwake +bp-1rd`) | same 299 / 302 result |
 | OpenSBI 1.5.1 + Linux 6.6 (`CONFIG_RISCV_ISA_ZBB=y`) | boots to user space `/init`, powers off via SBI SRST; `/proc/cpuinfo` shows `zba_zbb_zbs` and the kernel's Zbb string routines run on the core |
 
 `ma_data` traps on misaligned accesses exactly like Spike does without
@@ -38,16 +42,66 @@ Spike and on Kuzgun (test-environment issue, not a core issue).
 ### Performance (IPC, default memory system: 100-cycle DRAM, L2, non-blocking I$ and D$, prefetchers)
 | Benchmark | 1W | 2W | 4W |
 |---|---|---|---|
-| CoreMark   | 0.91 | 1.46 | 1.82 |
-| Dhrystone  | 0.93 | 1.42 | 1.50 |
-| multiply   | 0.94 | 1.76 | 2.52 |
-| qsort      | 0.78 | 1.13 | 1.32 |
-| spmv       | 0.68 | 0.86 | 0.91 |
-| median     | 0.63 | 0.82 | 0.89 |
+| CoreMark   | 0.94 | 1.57 | 2.01 |
+| Dhrystone  | 0.95 | 1.65 | 1.75 |
+| multiply   | 0.94 | 1.77 | 2.54 |
+| qsort      | 0.78 | 1.19 | 1.42 |
+| spmv       | 0.68 | 0.91 | 0.95 |
+| median     | 0.64 | 0.85 | 0.92 |
 
-2W CoreMark ≈ 3.57 CoreMark/MHz with `rv64gc`, **≈ 3.84 CoreMark/MHz with
-`rv64gcb`** (cycle count from `rdcycle`, 3 iterations).  Earlier versions of
-this table used an idealised 14-cycle memory without an L2.
+2W CoreMark ≈ 3.86 CoreMark/MHz with `rv64gc`, **≈ 4.17 CoreMark/MHz with
+`rv64gcb`** (cycle count from `rdcycle`, 3 iterations).  The gain over the
+previous version of this table (1.46 on 2W CoreMark) is the early load
+wakeup; the SRAM conversion itself is IPC-neutral (see *SRAM arrays*).
+
+### SRAM arrays
+Every cache and predictor array is a synchronous SRAM (read data the cycle
+after the address) behind three generic wrappers in `rtl/kz_sram.sv`
+(`kz_sram_sp` 1RW, `kz_sram_dp` 1R1W, `kz_sram_2r1w` = two 1R1W copies), so
+targeting FPGA block RAM or ASIC macros only means replacing those modules.
+Valid / dirty / replacement bits and anything needing a flash clear stay in
+flops next to the arrays.  How the pipelines were arranged around them:
+
+* **I$ + BTB**: read with the *next* fetch pc (the redirect / next-block /
+  BTB-target mux), so a taken branch still costs no bubble; one data bank per
+  fetch block; returning lines wait in a one-line fill buffer (which fetch
+  also reads) until the array port is free.  The BTB hit/way travels with the
+  instruction, so BTB training needs no read.
+* **D$**: 1RW tags (+ a tag copy for store checks / prefetch), eight dword
+  banks; the load reads the array from the virtual index in R, compares and
+  forwards in A, **wakes its consumers in A** and writes back in M; stores
+  co-issue with a read of another bank using a small way cache.
+* **L2**: serial tag-then-data pipeline (P0 accept + tag read, P1 decide,
+  P2 data access).
+* **TAGE-SC-L / ITTAGE**: decode names the next branch one cycle ahead (from
+  the fetch queue and the entries entering it) and the arrays are read with
+  the next cycle's speculative history; commit re-reads through a second read
+  port and updates one cycle later.  Arrays are initialised while reset is
+  held.
+
+Cost of the conversion (2W, IPC or kernel cycles; "D$ only" is the previous
+commit, where only the D$ was on SRAMs):
+
+| | D$ only | all arrays on SRAM | + single predictor read port (`+bp-1rd`) |
+|---|---|---|---|
+| CoreMark | 1.572 | 1.573 | 1.555 |
+| Dhrystone | 1.654 | 1.653 | 1.547 |
+| qsort | 1.192 | 1.191 | 1.188 |
+| median | 0.852 | 0.846 | 0.836 |
+| spmv | 0.910 | 0.910 | 0.910 |
+| memcpy / rsort | 1.496 / 1.069 | 1.497 / 1.069 | – / 1.067 |
+| sequential sum 2 MiB (kernel) | 921.6 K | 934.9 K* | |
+| pointer chase 2 MiB (kernel) | 3.637 M | 3.670 M | |
+| Linux kernel boot | 27.24 M | 27.35 M | |
+| 5000 × `getppid()` | 1.125 M | 1.126 M | |
+
+\* DRAM-bound kernels lose 1–1.5 %: a line from DRAM now goes through the L2
+pipeline (tag read, decision) before its MSHR answers, one cycle more than
+the flop L2.  With a single predictor read port, branch-dense loops need
+close to two reads per cycle (prediction + commit-time re-read) and stall
+decode (Dhrystone −6.4 %), which is why the predictor arrays have two read
+ports.  Pipeline branch accuracy is unchanged (CoreMark 99.110 % vs
+99.089 % with flop tables).
 
 ### Memory hierarchy
 **Why it was needed.**  With the original memory system (blocking D$, no L2)
@@ -108,21 +162,21 @@ prefetcher on top:
   | original memory system, flush on every CSR write | 52.06 M cycles | 1.435 M |
   | L2 + non-blocking D$ + D-prefetch, blocking I$ (`+no-inb`) | 28.01 M | 1.174 M |
   | + non-blocking I$, no I-prefetch (`+no-ipf`) | 27.89 M | 1.171 M |
-  | + next-line I-prefetch (**default**) | **27.46 M** | **1.171 M** |
-  | + fetch-directed I-prefetch (`+fdip`) | 27.36 M | 1.171 M |
-  | default, but flush on every CSR write (`+csr-flush-all`) | 27.71 M | 1.419 M |
+  | + next-line I-prefetch | 27.46 M | 1.171 M |
+  | (then: selective CSR flush, SRAM D$, early load wakeup) | 27.24 M | 1.125 M |
+  | all arrays on SRAM (**current default**) | **27.35 M** | **1.126 M** |
+  | flush on every CSR write (`+csr-flush-all`, flop arrays) | 27.71 M | 1.419 M |
 
   The kernel boot is **1.90× faster** than with the original memory system.
   Non-blocking I$ + next-line prefetch gain 2.0 %; most of that is the
   prefetcher, the rest is starting the correct-path miss while a wrong-path
   fill is still in flight.
-* A **fetch-directed I-prefetcher** (`+fdip`: a run-ahead pointer that
-  follows the BTB-predicted path up to 512 B ahead of fetch) lowers the
-  Linux I$ MPKI from 1.18 to 0.91 but the kernel boot time by only 0.4 %
-  while adding 5 % DRAM reads: the remaining fetch stalls mostly overlap
-  backend stalls or happen on wrong paths.  Walking a whole line per cycle
-  or running 1 KiB ahead did not help (1 KiB was worse from cache
-  pollution).  It is off by default and kept for larger code footprints.
+* A **fetch-directed I-prefetcher** (a run-ahead pointer following the
+  BTB-predicted path up to 512 B ahead of fetch) was tried: it cut Linux I$
+  misses by a quarter but the kernel boot time by only 0.4 % while adding
+  5 % DRAM reads (the remaining fetch stalls mostly overlap backend stalls or
+  happen on wrong paths).  It needed a second BTB and ITLB read port, so it
+  was removed when the BTB moved to SRAM.
 * `scripts/memsweep.sh` reproduces these tables; every run prints I$/D$/L2/
   DRAM/prefetch statistics.
 
@@ -135,13 +189,13 @@ reported separately.  2W, default configuration, % of commit slots:
 
 | Workload | Retire | Bad spec. | Frontend | Memory: D$ miss | Memory: load-to-use | Core: ALU/branch latency | Core: other |
 |---|---|---|---|---|---|---|---|
-| CoreMark  | 72.8 | 0.9  | 0.1 | 0.2  | 10.0 | 12.5 | 2.3 (1-branch/cycle rule 1.4) |
-| Dhrystone | 71.2 | 0.6  | 0.3 | 0.5  | 21.8 | 3.0  | 1.7 (div 1.4) |
-| memcpy    | 61.5 | 0.4  | 0.2 | 0.5  | 36.4 | 0.2  | 0.7 |
-| qsort     | 56.7 | 14.2 | 0.1 | 0.6  | 7.8  | 18.2 | 0.7 |
-| median    | 41.1 | 15.1 | 2.4 | 3.9  | 10.3 | 18.6 | 6.7 (div 6.5) |
-| spmv      | 43.2 | 4.4  | 0.4 | 24.3 | 5.4  | 4.8  | 17.2 (FPU 15.2) |
-| Linux boot (busy cycles) | 56.3 | 2.1 | 1.1 | 6.5 | 20.8 | 7.3 | 5.2 (div 3.0) |
+| CoreMark  | 78.7 | 0.9  | 0.1 | 0.2  | 9.9  | 7.6  | 2.5 (1-branch/cycle rule 1.5) |
+| Dhrystone | 82.7 | 0.7  | 0.3 | 0.5  | 12.0 | 1.8  | 2.0 (div 1.6) |
+| memcpy    | 74.9 | 0.6  | 0.2 | 0.7  | 22.6 | 0.2  | 0.8 (div 0.8) |
+| qsort     | 59.6 | 15.0 | 0.1 | 0.6  | 8.6  | 13.6 | 2.5 (in-order memQ 1.8) |
+| median    | 42.3 | 15.5 | 2.5 | 4.0  | 13.1 | 13.8 | 8.8 (div 6.7) |
+| spmv      | 45.5 | 4.6  | 0.4 | 25.7 | 4.9  | 3.1  | 15.5 (FPU 13.4) |
+| Linux boot (busy cycles) | 57.1 | 2.2 | 1.2 | 6.5 | 21.7 | 5.4 | 5.9 (div 3.0) |
 
 (Smaller categories such as the in-order memQ, DTLB and serialising ops are
 printed by the simulator but omitted here.)  What this led to:
@@ -158,10 +212,13 @@ printed by the simulator but omitted here.)  What this led to:
 * **WFI waits for an interrupt** (pending in `mip & mie`, or a 64 K-cycle
   timeout) instead of retiring as a NOP, so the Linux idle loop no longer
   spins and its cycles are reported as idle.
-* The largest remaining item is **load-to-use latency**: a dependent op
-  issues 4 cycles after the load issues (memQ → operand read → AGU/DTLB →
-  D$ → late wakeup).  Speculative wakeup of load consumers would take it to
-  3 cycles.
+* **Loads wake their consumers early.**  Load-to-use was the largest item
+  (a dependent op issued 4 cycles after the load).  The D$ read now starts
+  in the operand-read stage from the virtual index and a load that has its
+  data in the A stage wakes its consumers there, with the M-stage writeback
+  guaranteed, so a dependent op issues 3 cycles after the load and nothing
+  is ever replayed.  CoreMark 1.457 → 1.573 IPC (`+no-ldwake` switches it
+  off); load-to-use is still the largest non-retire item.
 
 ### B extension speed-up (2W, same sources, `-march=rv64gc` → `rv64gc_zba_zbb_zbs`)
 | Benchmark | Instructions | Cycles | Speed-up |
@@ -181,12 +238,12 @@ immediate-update setting (`make bp`), *Pipeline* is the full 2W core.
 
 | Workload | Reference | RTL ideal | Pipeline (2W) |
 |---|---|---|---|
-| CoreMark (189K br.) | 99.063 % | **99.097 %** | 99.089 % |
-| Dhrystone | 99.865 % | 99.863 % | 99.858 % |
-| median    | 89.015 % | 89.205 % | 88.91 % |
-| spmv      | 85.091 % | 85.298 % | 85.14 % |
-| qsort (random data) | 84.126 % | 84.020 % | 84.06 % |
-| Linux boot (6.0M br.) | – | – | 99.51 % |
+| CoreMark (189K br.) | 99.063 % | **99.107 %** | 99.110 % |
+| Dhrystone | 99.865 % | 99.865 % | 99.856 % |
+| median    | 89.015 % | 89.205 % | 88.88 % |
+| spmv      | 85.091 % | 85.394 % | 85.49 % |
+| qsort (random data) | 84.126 % | 84.079 % | 84.04 % |
+| Linux boot (4.1M br.) | – | – | 99.28 % |
 
 ## Directory layout
 ```
@@ -253,7 +310,8 @@ scripts/regress.sh 2W
 +no-l2 +no-nb +no-pf disable the L2 / non-blocking loads / D$ prefetcher
 +pf-dist=<N>         prefetch distance (default 8 lines)
 +no-inb +no-ipf      blocking I$ (one fill, no I-prefetch) / no I-prefetch
-+fdip                enable the fetch-directed (BTB run-ahead) I-prefetcher
++no-ldwake           wake load consumers at writeback only (no early wakeup)
++bp-1rd              predictor arrays with one read port shared by prediction and update
 +cosim-counters      cycle/mcycle read as instret (Spike behaviour) for co-simulation
 +uart-ts             prefix every UART output line with the current cycle
 +csr-flush-all       flush the pipeline on every CSR write (original behaviour)
@@ -280,9 +338,9 @@ build/obj_2W/Vkz_soc +elf=build_linux/work/fw_payload.elf +dtb=sw/linux/kuzgun.d
 ```
 Result on the 2W core with the default memory system (100-cycle DRAM):
 OpenSBI → Linux 6.6 → `/init` in user space → power-off through SBI SRST.
-The kernel boot (`Linux version` → `Run /init`) takes 27.5 M cycles; the
-whole run is 55.1 M cycles, of which 20.3 M are idle in WFI (mostly the
-0.2 s sleep before power-off), so the busy IPC is 1.13 (39.2 M instructions).
+The kernel boot (`Linux version` → `Run /init`) takes 27.35 M cycles; the
+whole run is 54.8 M cycles, of which 20.4 M are idle in WFI (mostly the
+0.2 s sleep before power-off), so the busy IPC is 1.14 (39.3 M instructions).
 Full log with UART cycle stamps, cache statistics and the top-down breakdown
 in [docs/linux_boot.log](docs/linux_boot.log).  The console is
 `hvc0` (SBI); the 16550 is also probed as `ttyS0` but has no interrupt line.

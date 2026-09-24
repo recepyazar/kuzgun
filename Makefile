@@ -63,10 +63,10 @@ $(DBG): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
 # Standalone predictor harness (RTL TAGE-SC-L on a branch trace)
 BP := $(BUILD)/bp/Vkz_tage_sc_l
 bp: $(BP)
-$(BP): rtl/kz_tage_sc_l.sv tb/tb_bp.cpp
+$(BP): rtl/kz_sram.sv rtl/kz_tage_sc_l.sv tb/tb_bp.cpp
 	@mkdir -p $(BUILD)
 	$(VERILATOR) --cc --exe --build -j 2 --top-module kz_tage_sc_l -O3 -Wno-fatal -Wno-WIDTH \
-	  -CFLAGS "-O2" --Mdir $(BUILD)/bp rtl/kz_tage_sc_l.sv $(CURDIR)/tb/tb_bp.cpp -o Vkz_tage_sc_l
+	  -CFLAGS "-O2" --Mdir $(BUILD)/bp rtl/kz_sram.sv rtl/kz_tage_sc_l.sv $(CURDIR)/tb/tb_bp.cpp -o Vkz_tage_sc_l
 
 # Reference CBP-2016 TAGE-SC-L driver
 tools/bp_ref/bp_ref: tools/bp_ref/bp_ref.cc tools/bp_ref/cbp2016_tage_sc_l.h

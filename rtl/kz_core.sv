@@ -50,8 +50,11 @@ module kz_core
   ptw_req_t     ptw_i_req, ptw_d_req;
   ptw_rsp_t     ptw_rsp;
   btb_upd_t     btb_upd, d_btb_upd, x_btb_upd;
-  logic         fq_valid [DEC_W];
-  fetch_entry_t fq       [DEC_W];
+  logic         fq_valid [FQ_WIN];
+  fetch_entry_t fq       [FQ_WIN];
+  logic         bp_ready;          // the predictors can take a committed control-flow instruction
+  logic         fq_in_v [FETCH_SLOTS];
+  fetch_entry_t fq_in   [FETCH_SLOTS];
   logic [DEC_CW-1:0] fq_deq;
   redirect_t    f_redirect;
   logic         fe_ic_stall, fe_itlb_stall;
@@ -70,7 +73,7 @@ module kz_core
     .ptw_req(ptw_i_req), .ptw_rsp(ptw_rsp),
     .mem_req(ic_req), .mem_rsp(ic_rsp),
     .btb_upd(btb_upd),
-    .fq_valid, .fq, .fq_deq,
+    .fq_valid, .fq, .fq_deq, .fq_in_v, .fq_in,
     .stat_ic_stall(fe_ic_stall), .stat_itlb_stall(fe_itlb_stall)
   );
 
@@ -90,7 +93,7 @@ module kz_core
     .flush(flush), .bk_redirect(bk_redirect.valid),
     .dec_redirect,
     .btb_upd(d_btb_upd),
-    .bp_commit,
+    .bp_commit, .bp_ready, .fq_in_v, .fq_in, .bp_1rd(mem_cfg.bp_1rd),
     .dr_valid, .dr_uop, .rn_accept,
     .pred_src
   );
@@ -301,6 +304,8 @@ module kz_core
     x_btb_upd.pc     = xu[0].pc;
     x_btb_upd.target = br_next;
     x_btb_upd.taken  = 1'b1;
+    x_btb_upd.hit    = xu[0].btb_hit;
+    x_btb_upd.way    = xu[0].btb_way;
   end
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin pend_v <= 1'b0; pend_idx <= '0; end
@@ -597,7 +602,7 @@ module kz_core
         cf_seen = 1'b0;
         for (int i = 0; i < COMMIT_W; i++) begin
           if (!stop && hd_valid[i] && hd[i].done && !hd[i].exc && hd[i].uop.fu != FU_SYS &&
-              !(cf_seen && hd[i].uop.cf != CF_NONE)) begin
+              !(cf_seen && hd[i].uop.cf != CF_NONE) && !(hd[i].uop.cf != CF_NONE && !bp_ready)) begin
             cvec[i] = 1'b1;
             if (hd[i].uop.cf != CF_NONE) cf_seen = 1'b1;
             if (hd[i].mispred) begin flush = 1'b1; stop = 1'b1; end
@@ -711,6 +716,7 @@ module kz_core
   always_ff @(posedge clk) if (rst_n) begin
     if (commit_cnt == 0 && !t_valid) begin
       kz_stat(ST_ROB_STALL, 1);
+      if (hd_valid[0] && hd[0].done && !hd[0].exc && hd[0].uop.cf != CF_NONE && !bp_ready) kz_stat(ST_BP_UQFULL, 1);
       if (hd_valid[0] && !hd[0].done && hd[0].uop.fu == FU_MEM) kz_stat(ST_ROB_MEM, 1);
     end
   end

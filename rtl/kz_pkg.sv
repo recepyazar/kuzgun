@@ -65,11 +65,14 @@ package kz_pkg;
   localparam int FETCH_SLOTS = FETCH_BYTES / 2;   // halfword slots per fetch block
   localparam int FSLOT_W     = $clog2(FETCH_SLOTS);
   localparam int FOFF_W      = $clog2(FETCH_BYTES);
+  localparam int BTB_WAYS    = 2;                 // fetch BTB associativity
+  localparam int BTB_WAY_W   = $clog2(BTB_WAYS);
   localparam int PREG_W      = $clog2(NUM_PREG);
   localparam int ROB_W       = $clog2(ROB_SIZE);
   localparam int MEMQ_W      = $clog2(MEMQ_SIZE);
   localparam int STQ_W       = $clog2(STQ_SIZE);
   localparam int DEC_CW      = $clog2(DEC_W + 1);     // width of a 0..DEC_W count
+  localparam int FQ_WIN      = 2 * DEC_W;             // fetch-queue entries visible to decode
   localparam int COMMIT_CW   = $clog2(COMMIT_W + 1);
 
   localparam logic [63:0] RESET_PC = 64'h0000_0000_0000_1000;   // boot ROM (Spike-compatible reset vector)
@@ -277,6 +280,8 @@ package kz_pkg;
     cf_e          cf;
     logic         pred_taken;
     logic [63:0]  pred_target;
+    logic         btb_hit;     // fetch-time BTB hit / way (for BTB training without a read)
+    logic [BTB_WAY_W-1:0] btb_way;
     // decode-time exception
     logic         exc;
     logic [5:0]   exc_cause;
@@ -336,7 +341,9 @@ package kz_pkg;
     logic [63:0] pc;
     logic [31:0] raw;          // 16-bit (zero-extended) or 32-bit instruction
     logic        btb_taken;
-    logic [63:0] btb_target;
+    logic [63:0] btb_target;   // predicted target (taken) or the stored target of the hit entry
+    logic        btb_hit;      // the BTB holds an entry for this pc (so training needs no BTB read)
+    logic [BTB_WAY_W-1:0] btb_way;
     logic        exc;
     logic [5:0]  cause;
     logic [63:0] tval;
@@ -355,6 +362,9 @@ package kz_pkg;
     logic [63:0] target;
     logic        cond;
     logic        taken;
+    logic        hit;          // fetch found an entry for pc in way `way`
+    logic [BTB_WAY_W-1:0] way;
+    logic        same_tgt;     // hit and the stored target equals `target` (no array write)
   } btb_upd_t;
 
   // Predictor / RAS commit-time training
@@ -441,7 +451,6 @@ package kz_pkg;
   localparam int DC_PF_ENT  = 16;              // stride prefetcher table entries
   localparam int IC_MSHR    = 8;               // I$ outstanding line fills
   localparam int IC_PF_DEG  = 2;               // I$ next-line prefetch degree
-  localparam int IC_RA_BYTES = 512;            // fetch-directed prefetch: max run-ahead
 
   // Simulation statistics (DPI kz_stat, names in tb/tb_main.cpp)
   localparam int ST_IC_ACC      = 0;   // I$ fetch-block lookups that delivered
@@ -471,7 +480,7 @@ package kz_pkg;
   localparam int ST_IPF_ISSUE   = 24;  // I$ prefetches sent
   localparam int ST_IPF_USEFUL  = 25;  // first fetch hit on a prefetched I$ line
   localparam int ST_IPF_LATE    = 26;  // fetch miss merged into an in-flight I$ prefetch
-  localparam int ST_FDIP_Q      = 27;  // lines queued by the fetch-directed prefetcher
+  localparam int ST_IC_RDLOST   = 27;  // fetch cycles lost because an I$ fill write took the array port
   // Top-down commit-slot accounting: every cycle COMMIT_W slots are either
   // retired or charged to the reason the first non-retiring slot is stuck.
   localparam int TD_RETIRE      = 28;  // slot retired an instruction
@@ -495,9 +504,11 @@ package kz_pkg;
   localparam int TD_MEM_QUEUE   = 46;  // backend: memory op ready but behind older ones in the in-order memQ
   localparam int TD_IDLE        = 47;  // WFI waiting for an interrupt (not part of the slot total)
   localparam int ST_LD_EARLY    = 48;  // loads whose consumers were woken early (from the A stage)
+  localparam int ST_BP_WAIT     = 49;  // decode cycles waiting for predictor array words
+  localparam int ST_BP_UQFULL   = 50;  // commit cycles a control-flow instruction waited for the predictor update queue
 
   // Run-time "chicken bits" for the memory hierarchy (simulator plusargs
-  // +no-l2 +no-nb +no-pf +pf-dist=N +no-inb +no-ipf +fdip), so one build covers every
+  // +no-l2 +no-nb +no-pf +pf-dist=N +no-inb +no-ipf), so one build covers every
   // ablation point.
   typedef struct packed {
     logic l2_off;      // bypass the L2 (L1s talk to DRAM directly)
@@ -506,9 +517,9 @@ package kz_pkg;
     logic [3:0] pf_dist; // prefetch distance in lines (+pf-dist=, default 8)
     logic inb_off;     // blocking I$: one refill at a time, no I-prefetch
     logic ipf_off;     // all I$ prefetching disabled
-    logic fdip_on;     // fetch-directed (BTB run-ahead) I-prefetch enabled (+fdip)
     logic csr_flush_all; // flush the pipeline on every CSR write (+csr-flush-all)
     logic ldwake_off;    // wake load consumers at write-back only (+no-ldwake)
+    logic bp_1rd;        // predictor arrays: one read port shared by prediction and update (+bp-1rd)
   } mem_cfg_t;
 
   // Uncached IO port (dword-aligned address, byte lanes)

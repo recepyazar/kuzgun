@@ -52,9 +52,9 @@ extern "C" void kz_stat(int id, int n) { if (id >= 0 && id < 64) st[id] += (uint
 enum { IC_ACC, IC_MISS, IC_STALL, DC_LD, DC_LD_MISS, DC_LD_MERGE, DC_ST_MISS, DC_PTW_MISS, DC_WB,
        LSU_MSTALL, LMQ_FULL, ROB_MEM, ROB_STALL, L2_RD, L2_RD_MISS, L2_WR, L2_WR_MISS, DRAM_RD,
        DRAM_WR, PF_ISSUE, PF_USEFUL, PF_LATE, DC_MSHR_FULL, L2_RD_MERGE, IPF_ISSUE, IPF_USEFUL,
-       IPF_LATE, FDIP_Q, TD_RETIRE, TD_BS_MISP, TD_BS_FLUSH, TD_FE_ICACHE, TD_FE_ITLB, TD_FE_OTHER,
+       IPF_LATE, IC_RDLOST, TD_RETIRE, TD_BS_MISP, TD_BS_FLUSH, TD_FE_ICACHE, TD_FE_ITLB, TD_FE_OTHER,
        TD_MEM_MISS, TD_MEM_TLB, TD_MEM_OTHER, TD_DIV, TD_FPU, TD_MUL, TD_CORE, TD_SERIAL, TD_TRAP,
-       TD_CFLIMIT, TD_DISPATCH, TD_MEM_OPND, TD_MEM_QUEUE, TD_IDLE, LD_EARLY };
+       TD_CFLIMIT, TD_DISPATCH, TD_MEM_OPND, TD_MEM_QUEUE, TD_IDLE, LD_EARLY, BP_WAIT, BP_UQFULL };
 static void print_topdown() {
   uint64_t tot = 0;
   for (int i = TD_RETIRE; i <= TD_CFLIMIT; i++) tot += st[i];
@@ -86,13 +86,15 @@ static void print_mem_stats(uint64_t inst, uint64_t cycles) {
          "issued=%llu useful=%llu (%.1f%%) late=%llu\n", (unsigned long long)st[IC_MISS], mpki(st[IC_MISS]),
          (unsigned long long)st[IC_STALL], pct(st[IC_STALL], cycles), (unsigned long long)st[IPF_ISSUE],
          (unsigned long long)st[IPF_USEFUL], pct(st[IPF_USEFUL], st[IPF_ISSUE]), (unsigned long long)st[IPF_LATE]);
-  if (st[FDIP_Q]) printf("[kuzgun] I$: fetch-directed prefetcher queued %llu lines\n", (unsigned long long)st[FDIP_Q]);
+  if (st[IC_RDLOST]) printf("[kuzgun] I$: %llu fetch cycles lost to fill writes on the array port\n", (unsigned long long)st[IC_RDLOST]);
   printf("[kuzgun] D$: loads=%llu miss=%llu (%.2f%%, MPKI %.2f) merged=%llu st-miss=%llu ptw-miss=%llu "
          "writebacks=%llu mshr-full cycles=%llu\n",
          (unsigned long long)st[DC_LD], (unsigned long long)st[DC_LD_MISS], pct(st[DC_LD_MISS], st[DC_LD]),
          mpki(st[DC_LD_MISS]), (unsigned long long)st[DC_LD_MERGE], (unsigned long long)st[DC_ST_MISS],
          (unsigned long long)st[DC_PTW_MISS], (unsigned long long)st[DC_WB], (unsigned long long)st[DC_MSHR_FULL]);
   printf("[kuzgun] LSU: early-woken loads=%llu (%.1f%%)\n", (unsigned long long)st[LD_EARLY], pct(st[LD_EARLY], st[DC_LD]));
+  printf("[kuzgun] predictor arrays: decode waited %llu cycles for its words, commit waited %llu cycles for the update queue\n",
+         (unsigned long long)st[BP_WAIT], (unsigned long long)st[BP_UQFULL]);
   printf("[kuzgun] LSU: M-stage miss-stall cycles=%llu lmq-full cycles=%llu | ROB no-commit=%llu (%.1f%%), "
          "mem op at head=%llu (%.1f%%)\n",
          (unsigned long long)st[LSU_MSTALL], (unsigned long long)st[LMQ_FULL], (unsigned long long)st[ROB_STALL],
@@ -213,7 +215,9 @@ int main(int argc, char **argv) {
 
   auto *top = new Vkz_soc;
   top->clk = 0; top->rst_n = 0;
-  for (int i = 0; i < 4; i++) { top->clk = !top->clk; top->eval(); }
+  // hold reset for 4096 cycles: the branch predictor initialises its SRAM
+  // arrays (one row per cycle) while reset is asserted
+  for (int i = 0; i < 2 * 4096; i++) { top->clk = !top->clk; top->eval(); }
   top->rst_n = 1;
 
   int rc = -1;

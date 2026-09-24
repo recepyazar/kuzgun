@@ -13,11 +13,6 @@ module kz_tlb
   output logic        l_hit,
   output logic [43:0] l_ppn,      // already merged with vpn for superpages
   output logic [7:0]  l_perm,     // {D,A,G,U,X,W,R,V}
-  // second lookup port (I-side run-ahead prefetcher; tie off when unused)
-  input  logic [26:0] l2_vpn,
-  output logic        l2_hit,
-  output logic [43:0] l2_ppn,
-  output logic [7:0]  l2_perm,
   // fill (from the page-table walker; caller qualifies f_valid)
   input  logic        f_valid,
   input  ptw_rsp_t    f
@@ -53,7 +48,6 @@ module kz_tlb
 
   always_comb begin
     lookup(l_vpn, l_hit, l_ppn, l_perm);
-    lookup(l2_vpn, l2_hit, l2_ppn, l2_perm);
   end
 
   always_ff @(posedge clk or negedge rst_n) begin

@@ -4,6 +4,9 @@
 //   * TAGE-SC-L direction prediction, RAS for returns, direct targets
 //     computed here, BTB target reused for indirect jumps
 //   * at most one control-flow instruction per cycle (single predictor port)
+//   * the predictor arrays are SRAMs: one cycle ahead, decode names the
+//     control-flow instruction it will look up next (from the fetch queue and
+//     the entries entering it), so its words are ready when it gets here
 //   * redirects fetch when its prediction differs from the BTB-steered path
 // Output: a DEC_W-slot pipeline register towards rename.
 // ============================================================================
@@ -12,9 +15,10 @@ module kz_decode
 (
   input  logic              clk,
   input  logic              rst_n,
+  input  logic              bp_1rd,         // predictor arrays: one shared read port
   // fetch queue
-  input  logic              fq_valid [DEC_W],
-  input  fetch_entry_t      fq       [DEC_W],
+  input  logic              fq_valid [FQ_WIN],   // [DEC_W..] only to look one group ahead
+  input  fetch_entry_t      fq       [FQ_WIN],
   output logic [DEC_CW-1:0] fq_deq,
   // CSR state
   input  logic              fs_off,
@@ -26,6 +30,9 @@ module kz_decode
   output btb_upd_t          btb_upd,
   // commit-side predictor training
   input  bp_commit_t        bp_commit,
+  output logic              bp_ready,       // a control-flow instruction may commit
+  input  logic              fq_in_v [FETCH_SLOTS],   // entries entering the fetch queue now
+  input  fetch_entry_t      fq_in   [FETCH_SLOTS],
   // to rename
   output logic              dr_valid [DEC_W],
   output uop_t              dr_uop   [DEC_W],
@@ -62,18 +69,21 @@ module kz_decode
 
   // ---------------------------------------------------------------- predictor
   logic        p_taken;
-  logic        pr_ready;
+  logic        pr_ready, p_ok, it_ok, c_ready_t, c_ready_i;
+  logic        r_valid, r_dir, r_ind;   // predictor array read for the next cycle
+  logic [63:0] r_pc;
   logic [63:0] p_pc;
   logic        s_valid, s_cond, s_taken;
   logic [1:0]  s_type;
   logic [63:0] s_target;
 
   kz_tage_sc_l u_bp (
-    .clk, .rst_n,
-    .p_pc(p_pc), .p_taken(p_taken), .p_src(pred_src),
+    .clk, .rst_n, .shared_rd(bp_1rd),
+    .r_valid(r_valid && r_dir), .r_pc,
+    .p_pc(p_pc), .p_ok(p_ok), .p_taken(p_taken), .p_src(pred_src),
     .s_valid(s_valid), .s_pc(p_pc), .s_type(s_type), .s_taken(s_taken), .s_target(s_target),
     .c_valid(bp_commit.valid), .c_pc(bp_commit.pc), .c_type(bp_commit.btype), .c_taken(bp_commit.taken),
-    .c_target(bp_commit.target),
+    .c_target(bp_commit.target), .c_ready(c_ready_t),
     .flush(flush), .ready(pr_ready)
   );
 
@@ -81,13 +91,15 @@ module kz_decode
   logic        it_hit;
   logic [63:0] it_target;
   kz_ittage u_itp (
-    .clk, .rst_n,
-    .p_pc(p_pc), .p_hit(it_hit), .p_target(it_target),
+    .clk, .rst_n, .shared_rd(bp_1rd),
+    .r_valid(r_valid && r_ind), .r_pc,
+    .p_pc(p_pc), .p_ok(it_ok), .p_hit(it_hit), .p_target(it_target),
     .s_valid(s_valid), .s_pc(p_pc), .s_taken(s_taken), .s_target(s_target),
     .c_valid(bp_commit.valid), .c_train(bp_commit.btype == 2'd2 && bp_commit.cf != CF_RET),
     .c_pc(bp_commit.pc), .c_taken(bp_commit.taken), .c_target(bp_commit.target),
-    .flush(flush)
+    .c_ready(c_ready_i), .flush(flush)
   );
+  assign bp_ready = c_ready_t && c_ready_i;
 
   // ---------------------------------------------------------------- control
   logic wait_flush;
@@ -97,9 +109,11 @@ module kz_decode
     for (int i = 0; i < DEC_W; i++) if (dr_valid[i]) dr_cnt++;
   end
 
+  // the control-flow instruction of the group needs the predictor words
+  logic need_dir, need_ind;
   logic can_fire;
   assign can_fire = pr_ready && !wait_flush && !flush && !bk_redirect && (dr_cnt == int'(rn_accept))
-                    && fq_valid[0];
+                    && fq_valid[0] && !(need_dir && !p_ok) && !(need_ind && !it_ok);
 
   function automatic logic [63:0] len_of(input uop_t u);
     return u.rvc ? 64'd2 : 64'd4;
@@ -111,7 +125,26 @@ module kz_decode
     ci = -1;
     for (int i = DEC_W - 1; i >= 0; i--) if (du[i].cf != CF_NONE) ci = i;
     p_pc = (ci >= 0) ? fq[ci].pc : fq[0].pc;
+    need_dir = (ci >= 0) && fq_valid[ci] && du[ci].cf == CF_BR;
+    need_ind = (ci >= 0) && fq_valid[ci] && (du[ci].cf == CF_JALR || (du[ci].cf == CF_CALL && du[ci].op == BR_JALR));
   end
+
+  // quick control-flow check on raw fetch-queue bits (branch, jal, jalr and
+  // their compressed forms); only steers the predictor read one cycle early
+  function automatic logic raw_br(input logic [31:0] r);    // conditional branch
+    if (r[1:0] == 2'b11) return r[6:0] == 7'b1100011;
+    return r[1:0] == 2'b01 && (r[15:13] == 3'b110 || r[15:13] == 3'b111);
+  endfunction
+  function automatic logic raw_ind(input logic [31:0] r);   // jalr / c.jr / c.jalr
+    if (r[1:0] == 2'b11) return r[6:0] == 7'b1100111;
+    return r[1:0] == 2'b10 && r[15:13] == 3'b100 && r[6:2] == 5'd0 && r[11:7] != 5'd0;
+  endfunction
+  function automatic logic raw_cf(input logic [31:0] r);
+    if (r[1:0] == 2'b11) return r[6:0] == 7'b1100011 || r[6:0] == 7'b1101111 || r[6:0] == 7'b1100111;
+    if (r[1:0] == 2'b01) return r[15:13] == 3'b101 || r[15:13] == 3'b110 || r[15:13] == 3'b111;
+    if (r[1:0] == 2'b10) return r[15:13] == 3'b100 && r[6:2] == 5'd0 && r[11:7] != 5'd0;
+    return 1'b0;
+  endfunction
 
   // per-slot prediction
   logic        pt    [DEC_W];
@@ -168,6 +201,31 @@ module kz_decode
 
   assign fq_deq = DEC_CW'(ntake);
 
+  // next cycle's control-flow instruction: the first one in the group that
+  // follows the slots taken now (fetch-queue entries, then the ones entering
+  // it this cycle)
+  always_comb begin
+    int cnt;
+    logic stop;
+    cnt = 0;
+    for (int k = 0; k < FQ_WIN; k++) if (fq_valid[k]) cnt = k + 1;
+    r_valid = 1'b0; r_pc = '0; r_dir = 1'b0; r_ind = 1'b0;
+    stop = flush || bk_redirect || (ntake != 0 && redir[ntake-1]);
+    for (int j = 0; j < DEC_W; j++) begin
+      int k;
+      logic v;
+      fetch_entry_t e;
+      k = ntake + j;
+      v = 1'b0; e = fq_in[0];
+      if (k < cnt) begin v = 1'b1; e = fq[k]; end
+      else if (k - cnt < FETCH_SLOTS && fq_in_v[k - cnt]) begin v = 1'b1; e = fq_in[k - cnt]; end
+      if (!stop && v && raw_cf(e.raw) && !e.exc) begin
+        r_valid = 1'b1; r_pc = e.pc; stop = 1'b1; r_dir = raw_br(e.raw); r_ind = raw_ind(e.raw);
+      end
+      if (!v) stop = 1'b1;
+    end
+  end
+
   always_comb begin
     dec_redirect = '0;
     for (int i = DEC_W - 1; i >= 0; i--)
@@ -191,13 +249,24 @@ module kz_decode
         if (du[i].cf != CF_NONE && pt[i]) begin
           btb_upd.valid = 1'b1; btb_upd.pc = fq[i].pc; btb_upd.target = ptg[i];
           btb_upd.cond = (du[i].cf == CF_BR); btb_upd.taken = 1'b1;
+          btb_upd.hit = fq[i].btb_hit; btb_upd.way = fq[i].btb_way;
+          btb_upd.same_tgt = fq[i].btb_hit && (fq[i].btb_target == ptg[i]);
         end else if (fq[i].btb_taken && !(du[i].cf == CF_JALR || (du[i].cf == CF_CALL && du[i].op == BR_JALR))) begin
           btb_upd.valid = 1'b1; btb_upd.pc = fq[i].pc; btb_upd.target = fq[i].btb_target;
           btb_upd.cond = 1'b1; btb_upd.taken = 1'b0;
+          btb_upd.hit = fq[i].btb_hit; btb_upd.way = fq[i].btb_way; btb_upd.same_tgt = 1'b1;
         end
       end
     end
   end
+
+`ifdef KZ_TRACE
+  import "DPI-C" function void kz_stat(input int id, input int n);
+  always_ff @(posedge clk) if (rst_n) begin
+    if (pr_ready && !wait_flush && !flush && !bk_redirect && (dr_cnt == int'(rn_accept)) && fq_valid[0] &&
+        ((need_dir && !p_ok) || (need_ind && !it_ok))) kz_stat(ST_BP_WAIT, 1);
+  end
+`endif
 
   // ---------------------------------------------------------------- sequential
   always_ff @(posedge clk or negedge rst_n) begin
@@ -243,6 +312,8 @@ module kz_decode
           u = du[i];
           u.pred_taken  = pt[i];
           u.pred_target = ptg[i];
+          u.btb_hit     = fq[i].btb_hit;
+          u.btb_way     = fq[i].btb_way;
           dr_uop[i]   <= u;
           dr_valid[i] <= take[i];
         end
