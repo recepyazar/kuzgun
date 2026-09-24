@@ -41,6 +41,7 @@ module kz_soc
   //   +no-inb     blocking I$ (one refill at a time, no I-prefetch)
   //   +no-ipf     no I$ prefetch at all
   //   +fdip       enable the fetch-directed (BTB run-ahead) I$ prefetcher
+  //   +csr-flush-all  flush on every CSR write (the original behaviour)
   logic [15:0] mem_lat;
   logic [7:0]  mem_ii;
   mem_cfg_t    mem_cfg;
@@ -59,6 +60,7 @@ module kz_soc
     if ($test$plusargs("no-inb")) mem_cfg.inb_off = 1'b1;
     if ($test$plusargs("no-ipf")) mem_cfg.ipf_off = 1'b1;
     if ($test$plusargs("fdip")) mem_cfg.fdip_on = 1'b1;
+    if ($test$plusargs("csr-flush-all")) mem_cfg.csr_flush_all = 1'b1;
   end
 
 

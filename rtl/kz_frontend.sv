@@ -41,7 +41,10 @@ module kz_frontend
   // fetch queue output
   output logic          fq_valid [DEC_W],
   output fetch_entry_t  fq       [DEC_W],
-  input  logic [DEC_CW-1:0] fq_deq
+  input  logic [DEC_CW-1:0] fq_deq,
+  // statistics
+  output logic          stat_ic_stall,   // fetch wants a line that is not in the I$
+  output logic          stat_itlb_stall  // fetch waits for a page walk
 );
   localparam int NDW = FETCH_BYTES / 8;        // dwords per fetch block
 
@@ -323,6 +326,8 @@ module kz_frontend
   // --------------------------------------------------------------------------
   logic f_want;                 // fetch needs the line at pa
   assign f_want = !halted && !f_pf && !f_af && !need_ptw;
+  assign stat_ic_stall   = f_want && !ic_hit;
+  assign stat_itlb_stall = !halted && need_ptw;
   logic ipf_en;
   assign ipf_en = !mem_cfg.ipf_off && !mem_cfg.inb_off;
 

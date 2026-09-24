@@ -1,144 +1,150 @@
-
-OpenSBI v1.5.1
-   ____                    _____ ____ _____
-  / __ \                  / ____|  _ \_   _|
- | |  | |_ __   ___ _ __ | (___ | |_) || |
- | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
- | |__| | |_) |  __/ | | |____) | |_) || |_
-  \____/| .__/ \___|_| |_|_____/|____/_____|
-        | |
-        |_|
-
-Platform Name             : Kuzgun RV64GC OoO (simulation)
-Platform Features         : medeleg
-Platform HART Count       : 1
-Platform IPI Device       : aclint-mswi
-Platform Timer Device     : aclint-mtimer @ 1000000Hz
-Platform Console Device   : uart8250
-Platform HSM Device       : ---
-Platform PMU Device       : ---
-Platform Reboot Device    : syscon-reboot
-Platform Shutdown Device  : syscon-poweroff
-Platform Suspend Device   : ---
-Platform CPPC Device      : ---
-Firmware Base             : 0x80000000
-Firmware Size             : 323 KB
-Firmware RW Offset        : 0x40000
-Firmware RW Size          : 67 KB
-Firmware Heap Offset      : 0x48000
-Firmware Heap Size        : 35 KB (total), 2 KB (reserved), 9 KB (used), 23 KB (free)
-Firmware Scratch Size     : 4096 B (total), 384 B (used), 3712 B (free)
-Runtime SBI Version       : 2.0
-
-Domain0 Name              : root
-Domain0 Boot HART         : 0
-Domain0 HARTs             : 0*
-Domain0 Region00          : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
-Domain0 Region01          : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
-Domain0 Region02          : 0x0000000080040000-0x000000008005ffff M: (R,W) S/U: ()
-Domain0 Region03          : 0x0000000002080000-0x00000000020bffff M: (I,R,W) S/U: ()
-Domain0 Region04          : 0x0000000080000000-0x000000008003ffff M: (R,X) S/U: ()
-Domain0 Region05          : 0x0000000002000000-0x000000000207ffff M: (I,R,W) S/U: ()
-Domain0 Region06          : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
-Domain0 Next Address      : 0x0000000080200000
-Domain0 Next Arg1         : 0x0000000082200000
-Domain0 Next Mode         : S-mode
-Domain0 SysReset          : yes
-Domain0 SysSuspend        : yes
-
-Boot HART ID              : 0
-Boot HART Domain          : root
-Boot HART Priv Version    : v1.12
-Boot HART Base ISA        : rv64imafdcb
-Boot HART ISA Extensions  : zicntr
-Boot HART PMP Count       : 0
-Boot HART PMP Granularity : 0 bits
-Boot HART PMP Address Bits: 0
-Boot HART MHPM Info       : 0 (0x00000000)
-Boot HART Debug Triggers  : 0 triggers
-Boot HART MIDELEG         : 0x0000000000000222
-Boot HART MEDELEG         : 0x000000000000b109
-[    0.000000] Linux version 6.6.0-dirty (root@vm) (Ubuntu clang version 18.1.3 (1ubuntu1), Ubuntu LLD 18.1.3) #2 Wed Sep 23 08:10:34 +03 2026
-[    0.000000] Machine model: Kuzgun RV64GC OoO (simulation)
-[    0.000000] SBI specification v2.0 detected
-[    0.000000] SBI implementation ID=0x1 Version=0x10005
-[    0.000000] SBI TIME extension detected
-[    0.000000] SBI IPI extension detected
-[    0.000000] SBI RFENCE extension detected
-[    0.000000] SBI SRST extension detected
-[    0.000000] earlycon: sbi0 at I/O port 0x0 (options '')
-[    0.000000] printk: bootconsole [sbi0] enabled
-[    0.000000] efi: UEFI not found.
-[    0.000000] OF: reserved mem: 0x0000000080000000..0x000000008003ffff (256 KiB) nomap non-reusable mmode_resv1@80000000
-[    0.000000] OF: reserved mem: 0x0000000080040000..0x000000008005ffff (128 KiB) nomap non-reusable mmode_resv0@80040000
-[    0.000000] Zone ranges:
-[    0.000000]   DMA32    [mem 0x0000000080000000-0x000000008fffffff]
-[    0.000000]   Normal   empty
-[    0.000000] Movable zone start for each node
-[    0.000000] Early memory node ranges
-[    0.000000]   node   0: [mem 0x0000000080000000-0x000000008005ffff]
-[    0.000000]   node   0: [mem 0x0000000080060000-0x000000008fffffff]
-[    0.000000] Initmem setup node 0 [mem 0x0000000080000000-0x000000008fffffff]
-[    0.000000] riscv: base ISA extensions acdfim
-[    0.000000] riscv: ELF capabilities acdfim
-[    0.000000] pcpu-alloc: s0 r0 d32768 u32768 alloc=1*32768
-[    0.000000] pcpu-alloc: [0] 0 
-[    0.000000] Kernel command line: earlycon=sbi console=hvc0 loglevel=8
-[    0.000000] Dentry cache hash table entries: 32768 (order: 6, 262144 bytes, linear)
-[    0.000000] Inode-cache hash table entries: 16384 (order: 5, 131072 bytes, linear)
-[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 64640
-[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
-[    0.000000] Memory: 255436K/262144K available (1099K kernel code, 566K rwdata, 212K rodata, 196K init, 213K bss, 6708K reserved, 0K cma-reserved)
-[    0.000000] SLUB: HWalign=64, Order=0-1, MinObjects=0, CPUs=1, Nodes=1
-[    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
-[    0.000000] riscv-intc: 64 local interrupts mapped
-[    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x1d854df40, max_idle_ns: 3526361616960 ns
-[    0.000003] sched_clock: 64 bits at 1000kHz, resolution 1000ns, wraps every 2199023255500ns
-[    0.001049] Console: colour dummy device 80x25
-[    0.001353] printk: console [hvc0] enabled
-[    0.001353] printk: console [hvc0] enabled
-[    0.001801] printk: bootconsole [sbi0] disabled
-[    0.001801] printk: bootconsole [sbi0] disabled
-[    0.002361] Calibrating delay loop (skipped), value calculated using timer frequency.. 2.00 BogoMIPS (lpj=10000)
-[    0.002913] pid_max: default: 4096 minimum: 301
-[    0.003402] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
-[    0.003878] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
-[    0.008855] ASID allocator using 16 bits (65536 entries)
-[    0.009903] EFI services will not be available.
-[    0.011244] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
-[    0.080795] cpu0: Ratio of byte access time to unaligned word access is 0.01, unaligned accesses are slow
-[    0.085771] clocksource: Switched to clocksource riscv_clocksource
-[    0.097785] workingset: timestamp_bits=62 max_order=16 bucket_order=0
-[    0.193431] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
-[    0.198607] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 0, base_baud = 230400) is a 16550A
-[    0.200614] clk: Disabling unused clocks
-[    0.206836] Freeing unused kernel image (initmem) memory: 196K
-[    0.207235] Kernel memory protection not selected by kernel config.
-[    0.207607] Run /init as init process
-[    0.207819]   with arguments:
-[    0.207991]     /init
-[    0.208135]   with environment:
-[    0.208315]     HOME=/
-[    0.208464]     TERM=linux
-
-[init] Hello from user space on Kuzgun (RV64GC OoO)!
-processor	: 0
-hart		: 0
-isa		: rv64imafdc_zicntr_zicsr_zifencei_zba_zbb_zbs
-mmu		: sv39
-mvendorid	: 0x0
-marchid		: 0x0
-mimpid		: 0x0
-
-[init] sum of primes < 2000 = 277050 (expected 277050)
-[init] done, powering off
-[    0.428681] reboot: Power down
+[    1088470] 
+[    1088556] OpenSBI v1.5.1
+[    1100493]    ____                    _____ ____ _____
+[    1102002]   / __ \                  / ____|  _ \_   _|
+[    1103527]  | |  | |_ __   ___ _ __ | (___ | |_) || |
+[    1104994]  | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+[    1106461]  | |__| | |_) |  __/ | | |____) | |_) || |_
+[    1107969]   \____/| .__/ \___|_| |_|_____/|____/_____|
+[    1111069]         | |
+[    1111505]         |_|
+[    1111949] 
+[    3856770] Platform Name             : Kuzgun RV64GC OoO (simulation)
+[    3861524] Platform Features         : medeleg
+[    3864456] Platform HART Count       : 1
+[    3867525] Platform IPI Device       : aclint-mswi
+[    3872368] Platform Timer Device     : aclint-mtimer @ 1000000Hz
+[    3876066] Platform Console Device   : uart8250
+[    3879044] Platform HSM Device       : ---
+[    3881834] Platform PMU Device       : ---
+[    3885137] Platform Reboot Device    : syscon-reboot
+[    3888832] Platform Shutdown Device  : syscon-poweroff
+[    3892027] Platform Suspend Device   : ---
+[    3894730] Platform CPPC Device      : ---
+[    3898420] Firmware Base             : 0x80000000
+[    3901807] Firmware Size             : 323 KB
+[    3905225] Firmware RW Offset        : 0x40000
+[    3908383] Firmware RW Size          : 67 KB
+[    3911735] Firmware Heap Offset      : 0x48000
+[    3918296] Firmware Heap Size        : 35 KB (total), 2 KB (reserved), 9 KB (used), 23 KB (free)
+[    3925808] Firmware Scratch Size     : 4096 B (total), 384 B (used), 3712 B (free)
+[    3930205] Runtime SBI Version       : 2.0
+[    3931463] 
+[    3933762] Domain0 Name              : root
+[    3936681] Domain0 Boot HART         : 0
+[    3939282] Domain0 HARTs             : 0*
+[    3946426] Domain0 Region00          : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
+[    3957201] Domain0 Region01          : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+[    3967194] Domain0 Region02          : 0x0000000080040000-0x000000008005ffff M: (R,W) S/U: ()
+[    3976293] Domain0 Region03          : 0x0000000002080000-0x00000000020bffff M: (I,R,W) S/U: ()
+[    3985686] Domain0 Region04          : 0x0000000080000000-0x000000008003ffff M: (R,X) S/U: ()
+[    3994715] Domain0 Region05          : 0x0000000002000000-0x000000000207ffff M: (I,R,W) S/U: ()
+[    4004332] Domain0 Region06          : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+[    4012322] Domain0 Next Address      : 0x0000000080200000
+[    4017039] Domain0 Next Arg1         : 0x0000000082200000
+[    4020183] Domain0 Next Mode         : S-mode
+[    4023752] Domain0 SysReset          : yes
+[    4026658] Domain0 SysSuspend        : yes
+[    4027920] 
+[    4029762] Boot HART ID              : 0
+[    4032495] Boot HART Domain          : root
+[    4035931] Boot HART Priv Version    : v1.12
+[    4039766] Boot HART Base ISA        : rv64imafdcb
+[    4043895] Boot HART ISA Extensions  : zicntr
+[    4046678] Boot HART PMP Count       : 0
+[    4049514] Boot HART PMP Granularity : 0 bits
+[    4052285] Boot HART PMP Address Bits: 0
+[    4055739] Boot HART MHPM Info       : 0 (0x00000000)
+[    4059196] Boot HART Debug Triggers  : 0 triggers
+[    4063623] Boot HART MIDELEG         : 0x0000000000000222
+[    4068167] Boot HART MEDELEG         : 0x000000000000b109
+[    4303151] [    0.000000] Linux version 6.6.0-dirty (root@vm) (Ubuntu clang version 18.1.3 (1ubuntu1), Ubuntu LLD 18.1.3) #3 Thu Sep 24 02:28:37 +03 2026
+[    4357698] [    0.000000] Machine model: Kuzgun RV64GC OoO (simulation)
+[    4382007] [    0.000000] SBI specification v2.0 detected
+[    4401264] [    0.000000] SBI implementation ID=0x1 Version=0x10005
+[    4424043] [    0.000000] SBI TIME extension detected
+[    4441735] [    0.000000] SBI IPI extension detected
+[    4459100] [    0.000000] SBI RFENCE extension detected
+[    4477495] [    0.000000] SBI SRST extension detected
+[    4495376] [    0.000000] earlycon: sbi0 at I/O port 0x0 (options '')
+[    4518945] [    0.000000] printk: bootconsole [sbi0] enabled
+[    4565036] [    0.000000] efi: UEFI not found.
+[    4633538] [    0.000000] OF: reserved mem: 0x0000000080000000..0x000000008003ffff (256 KiB) nomap non-reusable mmode_resv1@80000000
+[    4698281] [    0.000000] OF: reserved mem: 0x0000000080040000..0x000000008005ffff (128 KiB) nomap non-reusable mmode_resv0@80040000
+[    5196981] [    0.000000] Zone ranges:
+[    5216184] [    0.000000]   DMA32    [mem 0x0000000080000000-0x000000008fffffff]
+[    5247570] [    0.000000]   Normal   empty
+[    5263345] [    0.000000] Movable zone start for each node
+[    5284588] [    0.000000] Early memory node ranges
+[    5306027] [    0.000000]   node   0: [mem 0x0000000080000000-0x000000008005ffff]
+[    5338124] [    0.000000]   node   0: [mem 0x0000000080060000-0x000000008fffffff]
+[    5370893] [    0.000000] Initmem setup node 0 [mem 0x0000000080000000-0x000000008fffffff]
+[    6988030] [    0.000000] riscv: base ISA extensions acdfim
+[    7011957] [    0.000000] riscv: ELF capabilities acdfim
+[    7120887] [    0.000000] pcpu-alloc: s0 r0 d32768 u32768 alloc=1*32768
+[    7153231] [    0.000000] pcpu-alloc: [0] 0 
+[    7184564] [    0.000000] Kernel command line: earlycon=sbi console=hvc0 loglevel=8
+[    7649947] [    0.000000] Dentry cache hash table entries: 32768 (order: 6, 262144 bytes, linear)
+[    7883395] [    0.000000] Inode-cache hash table entries: 16384 (order: 5, 131072 bytes, linear)
+[    7923510] [    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 64640
+[    7958738] [    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[   10378758] [    0.000000] Memory: 255436K/262144K available (1099K kernel code, 566K rwdata, 212K rodata, 196K init, 213K bss, 6708K reserved, 0K cma-reserved)
+[   10467528] [    0.000000] SLUB: HWalign=64, Order=0-1, MinObjects=0, CPUs=1, Nodes=1
+[   11009063] [    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+[   11073179] [    0.000000] riscv-intc: 64 local interrupts mapped
+[   11132495] [    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x1d854df40, max_idle_ns: 3526361616960 ns
+[   11188586] [    0.000004] sched_clock: 64 bits at 1000kHz, resolution 1000ns, wraps every 2199023255500ns
+[   11289463] [    0.001021] Console: colour dummy device 80x25
+[   11317349] [    0.001310] printk: console [hvc0] enabled
+[   11336555] [    0.001310] printk: console [hvc0] enabled
+[   11359536] [    0.001736] printk: bootconsole [sbi0] disabled
+[   11380580] [    0.001736] printk: bootconsole [sbi0] disabled
+[   11416775] [    0.002273] Calibrating delay loop (skipped), value calculated using timer frequency.. 2.00 BogoMIPS (lpj=10000)
+[   11465492] [    0.002797] pid_max: default: 4096 minimum: 301
+[   11515498] [    0.003269] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[   11560497] [    0.003726] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[   12053890] [    0.008623] ASID allocator using 16 bits (65536 entries)
+[   12150241] [    0.009645] EFI services will not be available.
+[   12284817] [    0.010952] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
+[   19264250] [    0.080754] cpu0: Ratio of byte access time to unaligned word access is 0.01, unaligned accesses are slow
+[   19750271] [    0.085592] clocksource: Switched to clocksource riscv_clocksource
+[   20927661] [    0.097344] workingset: timestamp_bits=62 max_order=16 bucket_order=0
+[   30394088] [    0.192027] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+[   30893035] [    0.197005] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 0, base_baud = 230400) is a 16550A
+[   31080127] [    0.198943] clk: Disabling unused clocks
+[   31684889] [    0.204915] Freeing unused kernel image (initmem) memory: 196K
+[   31715592] [    0.205307] Kernel memory protection not selected by kernel config.
+[   31761239] [    0.205763] Run /init as init process
+[   31780572] [    0.205964]   with arguments:
+[   31797148] [    0.206128]     /init
+[   31810412] [    0.206264]   with environment:
+[   31827984] [    0.206435]     HOME=/
+[   31842064] [    0.206576]     TERM=linux
+[   32052217] 
+[   32053765] [init] Hello from user space on Kuzgun (RV64GC OoO)!
+[   32161197] processor	: 0
+[   32167523] hart		: 0
+[   32172493] isa		: rv64imafdc_zicntr_zicsr_zifencei_zba_zbb_zbs
+[   32193727] mmu		: sv39
+[   32199499] mvendorid	: 0x0
+[   32206436] marchid		: 0x0
+[   32213187] mimpid		: 0x0
+[   32219649] 
+[   33169795] [init] sum of primes < 2000 = 277050 (expected 277050)
+[   33195518] [init] syscall loop start
+[   34366448] [init] 5000 getppid() done, sum 0
+[   34383548] [init] done, powering off
+[   55040114] [    0.438500] reboot: Power down
 [kuzgun] build_linux/work_b/fw_payload.elf: PASS
-[kuzgun] cycles=54148722 instret=52521815 IPC=0.970
-[kuzgun] cond branches=5982357 mispredicts=29438 accuracy=99.508% MPKI=0.560
-[kuzgun] indirect/ret=3297810 mispredicts=7890 decode-redirects=479164
-[kuzgun] I$: misses=61841 (MPKI 1.18) fetch-stall cycles=1121206 (2.1%) | next-line prefetch issued=131875 useful=64272 (48.7%) late=6662
-[kuzgun] D$: loads=10730211 miss=50200 (0.47%, MPKI 0.96) merged=50631 st-miss=43964 ptw-miss=337 writebacks=242957 mshr-full cycles=0
-[kuzgun] LSU: M-stage miss-stall cycles=148780 lmq-full cycles=16263 | ROB no-commit=19394601 (35.8%), mem op at head=7307855 (13.5%)
-[kuzgun] L2: reads=502287 miss=189578 (37.74%) merged=0 writes=242957 write-miss=131
-[kuzgun] DRAM: reads=189578 writes=154063 | prefetch issued=212616 useful=167202 (78.6%) late=29023
+[kuzgun] cycles=55060931 instret=39193026 IPC=0.712
+[kuzgun] cond branches=4091005 mispredicts=29454 accuracy=99.280% MPKI=0.752
+[kuzgun] indirect/ret=822871 mispredicts=17979 decode-redirects=502132
+[kuzgun] I$: misses=62617 (MPKI 1.60) fetch-stall cycles=1133813 (2.1%) | prefetch issued=132783 useful=64659 (48.7%) late=6619
+[kuzgun] D$: loads=7789157 miss=51656 (0.66%, MPKI 1.32) merged=52597 st-miss=44027 ptw-miss=355 writebacks=243078 mshr-full cycles=0
+[kuzgun] LSU: M-stage miss-stall cycles=149846 lmq-full cycles=16267 | ROB no-commit=30761609 (55.9%), mem op at head=6816300 (12.4%)
+[kuzgun] L2: reads=504328 miss=189641 (37.60%) merged=0 writes=243078 write-miss=131
+[kuzgun] DRAM: reads=189641 writes=154054 | prefetch issued=212773 useful=167257 (78.6%) late=29035
+[kuzgun] idle (WFI) cycles 20259968, excluded from the breakdown below
+[kuzgun] top-down (% of commit slots): retire 56.3 | bad-spec 2.1 (mispredict 0.7, other flush 1.5) | frontend 1.1 (I$ 0.9, ITLB 0.0, other 0.1)
+[kuzgun]   memory 28.0 (D$ miss 6.5, DTLB 0.1, address operands 0.1, in-order memQ 0.5, load-to-use latency 20.8) | core 12.5 (ALU/branch latency 7.3, mul 0.0, div 3.0, fpu 0.0, serialising 1.2, trap 0.0, 1-branch/cycle 0.9)
+[kuzgun]   dispatched uops 42463448, retired 39193026 (7.7% wrong-path)

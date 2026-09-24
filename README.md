@@ -98,26 +98,70 @@ prefetcher on top:
   chains that miss it (2 MiB pointer chase).
 * The **non-blocking I$** matters where instruction misses are a visible
   share of the run: short programs whose cold code misses dominate (vvadd,
-  median, towers) and Linux.  Linux boot, 2W:
+  median, towers) and Linux.
+* **Linux** (2W).  The boot contains fixed-time waits (timers, the
+  0.2 s sleep in `/init`), so total cycles are not a performance measure;
+  the runs are timed between UART milestones instead (`+uart-ts`):
 
-  | I$ | cycles | IPC | I$ MPKI | fetch-stall cycles |
-  |---|---|---|---|---|
-  | blocking (`+no-inb`)                | 55.5 M | 0.951 | 1.67 | 4.1 % |
-  | non-blocking, no prefetch (`+no-ipf`) | 54.4 M | 0.958 | 1.68 | 3.8 % |
-  | non-blocking + next-line prefetch   | **54.1 M** | **0.970** | 1.18 | 2.1 % |
+  | Configuration | Kernel boot (`Linux version` → `Run /init`) | 5000 × `getppid()` |
+  |---|---|---|
+  | original memory system, flush on every CSR write | 52.06 M cycles | 1.435 M |
+  | L2 + non-blocking D$ + D-prefetch, blocking I$ (`+no-inb`) | 28.01 M | 1.174 M |
+  | + non-blocking I$, no I-prefetch (`+no-ipf`) | 27.89 M | 1.171 M |
+  | + next-line I-prefetch (**default**) | **27.46 M** | **1.171 M** |
+  | + fetch-directed I-prefetch (`+fdip`) | 27.36 M | 1.171 M |
+  | default, but flush on every CSR write (`+csr-flush-all`) | 27.71 M | 1.419 M |
 
-  Most of the gain comes from the prefetcher; being able to start the
-  correct-path miss while a wrong-path fill is still in flight gives the rest.
+  The kernel boot is **1.90× faster** than with the original memory system.
+  Non-blocking I$ + next-line prefetch gain 2.0 %; most of that is the
+  prefetcher, the rest is starting the correct-path miss while a wrong-path
+  fill is still in flight.
 * A **fetch-directed I-prefetcher** (`+fdip`: a run-ahead pointer that
-  follows the BTB-predicted path up to 512 B ahead of fetch) was measured and
-  left off by default.  On the Linux boot it lowers I$ MPKI from 1.18 to 0.91
-  and fetch-stall cycles from 2.1 % to 1.6 %, but total cycles by only 0.07 %
-  (54.15 M → 54.11 M) while adding 5 % DRAM reads: the remaining fetch stalls
-  mostly overlap backend stalls or happen on wrong paths.  Walking a whole
-  line per cycle or running 1 KiB ahead did not help (1 KiB was worse from
-  cache pollution).  It is kept for experiments with larger code footprints.
+  follows the BTB-predicted path up to 512 B ahead of fetch) lowers the
+  Linux I$ MPKI from 1.18 to 0.91 but the kernel boot time by only 0.4 %
+  while adding 5 % DRAM reads: the remaining fetch stalls mostly overlap
+  backend stalls or happen on wrong paths.  Walking a whole line per cycle
+  or running 1 KiB ahead did not help (1 KiB was worse from cache
+  pollution).  It is off by default and kept for larger code footprints.
 * `scripts/memsweep.sh` reproduces these tables; every run prints I$/D$/L2/
   DRAM/prefetch statistics.
+
+### Where the cycles go (top-down commit-slot accounting)
+Every cycle the simulator charges the `COMMIT_W` commit slots either to a
+retiring instruction or to the reason the oldest non-retiring slot is stuck
+(bad speculation after a flush, frontend, memory, execution latency,
+serialising op, ...).  Idle cycles (WFI waiting for an interrupt) are
+reported separately.  2W, default configuration, % of commit slots:
+
+| Workload | Retire | Bad spec. | Frontend | Memory: D$ miss | Memory: load-to-use | Core: ALU/branch latency | Core: other |
+|---|---|---|---|---|---|---|---|
+| CoreMark  | 72.8 | 0.9  | 0.1 | 0.2  | 10.0 | 12.5 | 2.3 (1-branch/cycle rule 1.4) |
+| Dhrystone | 71.2 | 0.6  | 0.3 | 0.5  | 21.8 | 3.0  | 1.7 (div 1.4) |
+| memcpy    | 61.5 | 0.4  | 0.2 | 0.5  | 36.4 | 0.2  | 0.7 |
+| qsort     | 56.7 | 14.2 | 0.1 | 0.6  | 7.8  | 18.2 | 0.7 |
+| median    | 41.1 | 15.1 | 2.4 | 3.9  | 10.3 | 18.6 | 6.7 (div 6.5) |
+| spmv      | 43.2 | 4.4  | 0.4 | 24.3 | 5.4  | 4.8  | 17.2 (FPU 15.2) |
+| Linux boot (busy cycles) | 56.3 | 2.1 | 1.1 | 6.5 | 20.8 | 7.3 | 5.2 (div 3.0) |
+
+(Smaller categories such as the in-order memQ, DTLB and serialising ops are
+printed by the simulator but omitted here.)  What this led to:
+
+* **CSR writes no longer flush the pipeline unless they must.**  The first
+  Linux breakdown charged 7.3 % of all slots to refills after non-branch
+  flushes and 20 % of the dispatched uops were thrown away: every CSR write
+  flushed, and Linux writes `sstatus.SIE` (interrupt enable, around every
+  spinlock) and `sscratch` (every trap) constantly.  Now only `satp`,
+  `frm`/`fcsr` and `mstatus`/`sstatus` writes that change a bit younger
+  instructions depend on (SUM, MXR, MPRV, MPP, FS, TVM, TW, TSR, ...) flush;
+  other-flush refills dropped to 1.5 % and a syscall round trip from 284 to
+  234 cycles (`+csr-flush-all` restores the old behaviour).
+* **WFI waits for an interrupt** (pending in `mip & mie`, or a 64 K-cycle
+  timeout) instead of retiring as a NOP, so the Linux idle loop no longer
+  spins and its cycles are reported as idle.
+* The largest remaining item is **load-to-use latency**: a dependent op
+  issues 4 cycles after the load issues (memQ → operand read → AGU/DTLB →
+  D$ → late wakeup).  Speculative wakeup of load consumers would take it to
+  3 cycles.
 
 ### B extension speed-up (2W, same sources, `-march=rv64gc` → `rv64gc_zba_zbb_zbs`)
 | Benchmark | Instructions | Cycles | Speed-up |
@@ -211,6 +255,8 @@ scripts/regress.sh 2W
 +no-inb +no-ipf      blocking I$ (one fill, no I-prefetch) / no I-prefetch
 +fdip                enable the fetch-directed (BTB run-ahead) I-prefetcher
 +cosim-counters      cycle/mcycle read as instret (Spike behaviour) for co-simulation
++uart-ts             prefix every UART output line with the current cycle
++csr-flush-all       flush the pipeline on every CSR write (original behaviour)
 ```
 
 ### Predictor comparison
@@ -233,10 +279,12 @@ build/obj_2W/Vkz_soc +elf=build_linux/work/fw_payload.elf +dtb=sw/linux/kuzgun.d
     +max-cycles=200000000 +progress=20000000
 ```
 Result on the 2W core with the default memory system (100-cycle DRAM):
-OpenSBI → Linux 6.6 → `/init` in user space → power-off through SBI SRST in
-54.1 M cycles (52.5 M instructions, IPC 0.97, conditional-branch accuracy
-99.51 %, MPKI 0.56); full log with cache statistics in
-[docs/linux_boot.log](docs/linux_boot.log).  The console is
+OpenSBI → Linux 6.6 → `/init` in user space → power-off through SBI SRST.
+The kernel boot (`Linux version` → `Run /init`) takes 27.5 M cycles; the
+whole run is 55.1 M cycles, of which 20.3 M are idle in WFI (mostly the
+0.2 s sleep before power-off), so the busy IPC is 1.13 (39.2 M instructions).
+Full log with UART cycle stamps, cache statistics and the top-down breakdown
+in [docs/linux_boot.log](docs/linux_boot.log).  The console is
 `hvc0` (SBI); the 16550 is also probed as `ttyS0` but has no interrupt line.
 
 ## SoC memory map

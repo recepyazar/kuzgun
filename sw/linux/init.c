@@ -1,6 +1,7 @@
 /* Minimal /init for Kuzgun Linux bring-up: no libc, raw RISC-V syscalls.
- * Prints a banner, reads /proc/cpuinfo if procfs is available, then runs a
- * small compute loop in user mode and powers off (reboot syscall). */
+ * Prints a banner, reads /proc/cpuinfo if procfs is available, runs a small
+ * compute loop and a syscall loop in user mode (run with +uart-ts to time
+ * them) and powers off (reboot syscall). */
 typedef unsigned long u64;
 
 static long sys3(long n, long a, long b, long c) {
@@ -28,6 +29,7 @@ static long sys4(long n, long a, long b, long c, long d) {
 #define SYS_ioctl 29
 #define SYS_mount 40
 #define SYS_nanosleep 101
+#define SYS_getppid 173
 #define TCSBRK 0x5409
 #define AT_FDCWD -100
 
@@ -57,6 +59,11 @@ void _start(void) {
     if (p) sum += n;
   }
   puts_("[init] sum of primes < 2000 = "); putu(sum); puts_(" (expected 277050)\n");
+  /* syscall round trips (trap entry/exit path) */
+  puts_("[init] syscall loop start\n");
+  long acc = 0;
+  for (int i = 0; i < 5000; i++) acc += sys3(SYS_getppid, 0, 0, 0);
+  puts_("[init] 5000 getppid() done, sum "); putu((u64)acc); puts_("\n");
   puts_("[init] done, powering off\n");
   sys3(SYS_ioctl, 1, TCSBRK, 1);                 /* tcdrain: wait for the UART to drain */
   { long ts[2] = {0, 200000000}; sys3(SYS_nanosleep, (long)ts, 0, 0); }

@@ -69,6 +69,11 @@ module kz_lsu
   input  logic               clear_resv,      // trap / xRET
   output logic               stq_empty,
   output logic               head_locked,     // un-interruptible op in flight
+  // statistics: ROB entries currently waiting for a D$ miss / a DTLB walk
+  output logic [ROB_SIZE-1:0] stat_miss_rob,
+  output logic [ROB_SIZE-1:0] stat_tlb_rob,
+  output logic [ROB_SIZE-1:0] stat_opnd_rob,    // in memQ, operands not ready
+  output logic [ROB_SIZE-1:0] stat_queue_rob,   // in memQ, ready, waiting for older ops
   // debug: store drain monitor (tohost)
   output logic               dbg_st_valid,
   output logic [55:0]        dbg_st_addr,
@@ -258,6 +263,24 @@ module kz_lsu
   assign a_go = av && !a_stall;
 
   assign ptw_req.valid = av && a_need_ptw && !flush;
+
+  always_comb begin
+    stat_miss_rob = '0;
+    stat_tlb_rob  = '0;
+    for (int i = 0; i < LQ; i++) if (l_v[i]) stat_miss_rob[l_u[i].rob_idx] = 1'b1;
+    if (mv && !m_io && m_stall && dc_ld_req && !dc_ld_hit) stat_miss_rob[mu.rob_idx] = 1'b1;
+    if (av && a_need_ptw) stat_tlb_rob[au.rob_idx] = 1'b1;
+    stat_opnd_rob  = '0;
+    stat_queue_rob = '0;
+    for (int k = 0; k < MEMQ_SIZE; k++) begin
+      logic [MEMQ_W-1:0] e;
+      e = q_head + MEMQ_W'(k);
+      if (k < int'(q_cnt)) begin
+        if (&q_rdy[e]) stat_queue_rob[q_u[e].rob_idx] = 1'b1;
+        else           stat_opnd_rob[q_u[e].rob_idx]  = 1'b1;
+      end
+    end
+  end
 
   // ------------------------------------------------------------------ stride prefetcher
   kz_dpf u_dpf (

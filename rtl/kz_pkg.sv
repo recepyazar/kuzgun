@@ -471,6 +471,28 @@ package kz_pkg;
   localparam int ST_IPF_USEFUL  = 25;  // first fetch hit on a prefetched I$ line
   localparam int ST_IPF_LATE    = 26;  // fetch miss merged into an in-flight I$ prefetch
   localparam int ST_FDIP_Q      = 27;  // lines queued by the fetch-directed prefetcher
+  // Top-down commit-slot accounting: every cycle COMMIT_W slots are either
+  // retired or charged to the reason the first non-retiring slot is stuck.
+  localparam int TD_RETIRE      = 28;  // slot retired an instruction
+  localparam int TD_BS_MISP     = 29;  // bad speculation: refill after a mispredict flush
+  localparam int TD_BS_FLUSH    = 30;  // bad speculation: refill after another flush (trap, CSR, fence.i, xRET)
+  localparam int TD_FE_ICACHE   = 31;  // frontend: fetch waits for an I$ line
+  localparam int TD_FE_ITLB     = 32;  // frontend: ITLB miss (page walk)
+  localparam int TD_FE_OTHER    = 33;  // frontend: fetch/decode bubbles (redirects, queue empty)
+  localparam int TD_MEM_MISS    = 34;  // backend: load waits for a D$ miss
+  localparam int TD_MEM_TLB     = 35;  // backend: memory op waits for a DTLB walk
+  localparam int TD_MEM_OTHER   = 36;  // backend: memory op in the LSU pipeline (load-to-use latency, STQ full)
+  localparam int TD_DIV         = 37;  // backend: integer divide
+  localparam int TD_FPU         = 38;  // backend: floating point
+  localparam int TD_MUL         = 39;  // backend: integer multiply
+  localparam int TD_CORE        = 40;  // backend: ALU/branch op at the head not done yet (issue -> writeback latency)
+  localparam int TD_SERIAL      = 41;  // serialising op at the head (CSR, fence, fence.i, sfence)
+  localparam int TD_TRAP        = 42;  // exception / interrupt being taken
+  localparam int TD_CFLIMIT     = 43;  // commit rule: one control-flow instruction per cycle
+  localparam int TD_DISPATCH    = 44;  // uops dispatched (vs retired: wrong-path work)
+  localparam int TD_MEM_OPND    = 45;  // backend: memory op in memQ waiting for its operands
+  localparam int TD_MEM_QUEUE   = 46;  // backend: memory op ready but behind older ones in the in-order memQ
+  localparam int TD_IDLE        = 47;  // WFI waiting for an interrupt (not part of the slot total)
 
   // Run-time "chicken bits" for the memory hierarchy (simulator plusargs
   // +no-l2 +no-nb +no-pf +pf-dist=N +no-inb +no-ipf +fdip), so one build covers every
@@ -483,6 +505,7 @@ package kz_pkg;
     logic inb_off;     // blocking I$: one refill at a time, no I-prefetch
     logic ipf_off;     // all I$ prefetching disabled
     logic fdip_on;     // fetch-directed (BTB run-ahead) I-prefetch enabled (+fdip)
+    logic csr_flush_all; // flush the pipeline on every CSR write (+csr-flush-all)
   } mem_cfg_t;
 
   // Uncached IO port (dword-aligned address, byte lanes)

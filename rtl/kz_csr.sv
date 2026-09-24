@@ -38,6 +38,7 @@ module kz_csr
   input  logic [63:0]  mtime,
   output logic         irq_take,
   output logic [5:0]   irq_code,
+  output logic         irq_pend_local,  // some interrupt pending & enabled in mie (WFI wake-up)
   // state to pipeline
   output csr_state_t   state
 );
@@ -195,6 +196,7 @@ module kz_csr
     logic [63:0] pend, m_en, s_en;
     logic m_glob, s_glob;
     pend   = mip_v & mie_r;
+    irq_pend_local = pend != '0;
     m_glob = (prv < PRIV_M) || mie;
     s_glob = (prv < PRIV_S) || (prv == PRIV_S && sie);
     m_en   = m_glob ? (pend & ~mideleg) : '0;

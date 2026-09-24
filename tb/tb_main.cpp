@@ -52,7 +52,33 @@ extern "C" void kz_stat(int id, int n) { if (id >= 0 && id < 64) st[id] += (uint
 enum { IC_ACC, IC_MISS, IC_STALL, DC_LD, DC_LD_MISS, DC_LD_MERGE, DC_ST_MISS, DC_PTW_MISS, DC_WB,
        LSU_MSTALL, LMQ_FULL, ROB_MEM, ROB_STALL, L2_RD, L2_RD_MISS, L2_WR, L2_WR_MISS, DRAM_RD,
        DRAM_WR, PF_ISSUE, PF_USEFUL, PF_LATE, DC_MSHR_FULL, L2_RD_MERGE, IPF_ISSUE, IPF_USEFUL,
-       IPF_LATE, FDIP_Q };
+       IPF_LATE, FDIP_Q, TD_RETIRE, TD_BS_MISP, TD_BS_FLUSH, TD_FE_ICACHE, TD_FE_ITLB, TD_FE_OTHER,
+       TD_MEM_MISS, TD_MEM_TLB, TD_MEM_OTHER, TD_DIV, TD_FPU, TD_MUL, TD_CORE, TD_SERIAL, TD_TRAP,
+       TD_CFLIMIT, TD_DISPATCH, TD_MEM_OPND, TD_MEM_QUEUE, TD_IDLE };
+static void print_topdown() {
+  uint64_t tot = 0;
+  for (int i = TD_RETIRE; i <= TD_CFLIMIT; i++) tot += st[i];
+  tot += st[TD_MEM_OPND] + st[TD_MEM_QUEUE];
+  if (!tot) return;
+  auto p = [&](int i) { return 100.0 * st[i] / tot; };
+  double bs = p(TD_BS_MISP) + p(TD_BS_FLUSH), fe = p(TD_FE_ICACHE) + p(TD_FE_ITLB) + p(TD_FE_OTHER);
+  double mem = p(TD_MEM_MISS) + p(TD_MEM_TLB) + p(TD_MEM_OTHER) + p(TD_MEM_OPND) + p(TD_MEM_QUEUE);
+  double core = p(TD_DIV) + p(TD_FPU) + p(TD_MUL) + p(TD_CORE) + p(TD_SERIAL) + p(TD_TRAP) + p(TD_CFLIMIT);
+  if (st[TD_IDLE]) printf("[kuzgun] idle (WFI) cycles %llu, excluded from the breakdown below\n",
+                          (unsigned long long)st[TD_IDLE]);
+  printf("[kuzgun] top-down (%% of commit slots): retire %.1f | bad-spec %.1f (mispredict %.1f, other flush %.1f)"
+         " | frontend %.1f (I$ %.1f, ITLB %.1f, other %.1f)\n", p(TD_RETIRE), bs, p(TD_BS_MISP), p(TD_BS_FLUSH),
+         fe, p(TD_FE_ICACHE), p(TD_FE_ITLB), p(TD_FE_OTHER));
+  printf("[kuzgun]   memory %.1f (D$ miss %.1f, DTLB %.1f, address operands %.1f, in-order memQ %.1f, load-to-use latency %.1f) | core %.1f"
+         " (ALU/branch latency %.1f, mul %.1f,"
+         " div %.1f, fpu %.1f, serialising %.1f, trap %.1f, 1-branch/cycle %.1f)\n", mem, p(TD_MEM_MISS),
+         p(TD_MEM_TLB), p(TD_MEM_OPND), p(TD_MEM_QUEUE), p(TD_MEM_OTHER), core, p(TD_CORE), p(TD_MUL), p(TD_DIV), p(TD_FPU), p(TD_SERIAL),
+         p(TD_TRAP), p(TD_CFLIMIT));
+  if (st[TD_RETIRE])
+    printf("[kuzgun]   dispatched uops %llu, retired %llu (%.1f%% wrong-path)\n", (unsigned long long)st[TD_DISPATCH],
+           (unsigned long long)st[TD_RETIRE], st[TD_DISPATCH] > st[TD_RETIRE] ?
+           100.0 * (st[TD_DISPATCH] - st[TD_RETIRE]) / st[TD_DISPATCH] : 0.0);
+}
 static void print_mem_stats(uint64_t inst, uint64_t cycles) {
   auto mpki = [&](uint64_t x) { return inst ? 1000.0 * x / inst : 0.0; };
   auto pct = [](uint64_t a, uint64_t b) { return b ? 100.0 * a / b : 0.0; };
@@ -84,8 +110,13 @@ extern "C" void kz_finish(int code) {
   else if ((code & 0xffff) == 0x3333) finish_code = (code >> 16) ? (code >> 16) : 1;
   else finish_code = 0;   // reset request: treat as end of run
 }
+static uint64_t g_cyc = 0;          // current cycle (for +uart-ts)
+static bool uart_ts = false, uart_bol = true;
 extern "C" void kz_uart_putc(char c) {
-  if (!uart_quiet) { fputc(c, stdout); fflush(stdout); }
+  if (uart_quiet) return;
+  if (uart_ts && uart_bol) printf("[%11llu] ", (unsigned long long)g_cyc);
+  fputc(c, stdout); fflush(stdout);
+  uart_bol = (c == '\n');
 }
 
 extern "C" void kz_trace_commit(long long pc, int insn, int rvc, int rd_en, int rd_fp, int rd,
@@ -163,6 +194,7 @@ int main(int argc, char **argv) {
     else if (a.rfind("+max-cycles=", 0) == 0) max_cycles = strtoull(argv[i] + 12, nullptr, 0);
     else if (a == "+quiet") quiet = true;
     else if (a == "+uart-quiet") uart_quiet = true;
+    else if (a == "+uart-ts") uart_ts = true;
     else if (a.rfind("+progress=", 0) == 0) progress = strtoull(argv[i] + 10, nullptr, 0);
   }
   if (!elf) { fprintf(stderr, "usage: %s +elf=<file> [+trace=<file>] [+max-cycles=N]\n", argv[0]); return 2; }
@@ -186,6 +218,7 @@ int main(int argc, char **argv) {
   int rc = -1;
   uint64_t cyc = 0;
   for (; cyc < max_cycles; cyc++) {
+    g_cyc = cyc;
     top->clk = 1; top->eval();
     if (top->dbg_st_valid && info.tohost && (top->dbg_st_addr & ~7ull) == (info.tohost & ~7ull)) {
       uint64_t v = top->dbg_st_data;
@@ -216,6 +249,7 @@ int main(int argc, char **argv) {
     printf("[kuzgun] indirect/ret=%llu mispredicts=%llu decode-redirects=%llu\n",
            (unsigned long long)jr, (unsigned long long)jrm, (unsigned long long)top->perf_dec_redirect);
     print_mem_stats(inst, cycles);
+    print_topdown();
   }
   delete top;
   return rc == 0 ? 0 : 1;

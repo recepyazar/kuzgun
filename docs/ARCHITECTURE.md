@@ -156,7 +156,18 @@ MSHR, LMQ, L2, DRAM and prefetch statistics at the end of every run.
 ### Privilege
 M/S/U, `medeleg`/`mideleg`, vectored/direct `xtvec`, `mstatus` (MPRV, SUM,
 MXR, TVM, TW, TSR, FS), counters (`cycle`, `time` from CLINT `mtime`,
-`instret`), no PMP entries (reads as zero), WFI as a hint.
+`instret`), no PMP entries (reads as zero).
+
+CSR instructions execute at the ROB head.  A CSR write flushes the younger
+instructions only if it can change how they behave: `satp`, `frm`/`fcsr`, and
+`mstatus`/`sstatus` writes that change VS, MPP, FS, XS, MPRV, SUM, MXR, TVM,
+TW, TSR, UXL/SXL or SBE/MBE.  Interrupt enables, scratch/epc/cause/tval/tvec,
+delegation, counters and `fflags` take effect at commit and do not flush;
+unknown CSRs flush.  (`+csr-flush-all` flushes on every write.)
+
+WFI waits at the ROB head until an interrupt is pending in `mip & mie`
+(independent of the global enables) or 64 K cycles pass; a pending interrupt
+is taken after the WFI retires, so `xepc` points past it.
 
 ## Branch prediction
 
@@ -219,6 +230,13 @@ its Zbb string-function alternatives (`CONFIG_RISCV_ISA_ZBB`).
   does), so benchmarks that time themselves and print the result compare
   bit-exactly from the first to the last instruction.
   `cosim_diff.py --skip-counters` can instead ignore counter values.
+* Top-down commit-slot accounting (printed after every run): each cycle's
+  `COMMIT_W` slots are charged to retirement or to the stall reason of the
+  oldest non-retiring slot (flush refill, I$/ITLB/other frontend, D$ miss,
+  DTLB, load-to-use, memQ order, mul/div/FPU/ALU latency, serialising ops,
+  traps, the one-branch-per-cycle commit rule); WFI idle is separate.
+* `+uart-ts` stamps every UART line with the cycle count, for timing Linux
+  between milestones (the boot contains fixed-time waits).
 * `sw/membench` + `scripts/memsweep.sh`: memory-hierarchy microbenchmarks
   (streaming, pointer chasing, random updates; each checks its own result)
   and configuration sweeps over the run-time memory knobs.

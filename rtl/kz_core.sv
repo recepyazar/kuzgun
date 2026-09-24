@@ -32,6 +32,11 @@ module kz_core
   csr_state_t  csr;
   logic        irq_take;
   logic [5:0]  irq_code;
+  logic        irq_pend_local;
+  // WFI: waits at the ROB head until an interrupt is pending in mip & mie
+  // (regardless of the global enables), or WFI_TIMEOUT cycles pass
+  localparam int WFI_TIMEOUT = 1 << 16;
+  logic [16:0] wfi_cnt;
 
   logic        flush;              // backend flush (from commit)
   redirect_t   fe_redirect;        // frontend redirect from commit
@@ -49,6 +54,8 @@ module kz_core
   fetch_entry_t fq       [DEC_W];
   logic [DEC_CW-1:0] fq_deq;
   redirect_t    f_redirect;
+  logic         fe_ic_stall, fe_itlb_stall;
+  logic [ROB_SIZE-1:0] lsu_miss_rob, lsu_tlb_rob, lsu_opnd_rob, lsu_queue_rob;
 
   always_comb begin
     f_redirect.valid = fe_redirect.valid || bk_redirect.valid || dec_redirect.valid;
@@ -63,7 +70,8 @@ module kz_core
     .ptw_req(ptw_i_req), .ptw_rsp(ptw_rsp),
     .mem_req(ic_req), .mem_rsp(ic_rsp),
     .btb_upd(btb_upd),
-    .fq_valid, .fq, .fq_deq
+    .fq_valid, .fq, .fq_deq,
+    .stat_ic_stall(fe_ic_stall), .stat_itlb_stall(fe_itlb_stall)
   );
 
   // ======================================================================
@@ -361,6 +369,8 @@ module kz_core
     .io_req, .io_rsp,
     .wb(wbb[WB_MEM]), .cmpl_a(cmpl[INT_PORTS + 2]), .cmpl_m(cmpl[INT_PORTS + 3]),
     .st_commit, .clear_resv, .stq_empty, .head_locked,
+    .stat_miss_rob(lsu_miss_rob), .stat_tlb_rob(lsu_tlb_rob),
+    .stat_opnd_rob(lsu_opnd_rob), .stat_queue_rob(lsu_queue_rob),
     .dbg_st_valid, .dbg_st_addr, .dbg_st_data
   );
   assign wk_valid[WB_MEM] = wbb[WB_MEM].valid && wbb[WB_MEM].wen;
@@ -441,9 +451,35 @@ module kz_core
     .mret, .sret, .x_pc,
     .n_retire(commit_cnt), .fflags_acc, .fs_dirty,
     .mtip, .msip, .meip, .seip, .mtime,
-    .irq_take, .irq_code,
+    .irq_take, .irq_code, .irq_pend_local,
     .state(csr)
   );
+
+  // A CSR write flushes the pipeline only when it can change how younger,
+  // already-executed instructions behave: satp (translation), frm/fcsr
+  // (dynamic rounding), and mstatus/sstatus when a bit in CSR_FLUSH_MASK
+  // actually changes (VS, MPP, FS, XS, MPRV, SUM, MXR, TVM, TW, TSR, UXL/SXL,
+  // SBE/MBE).  Interrupt enables, scratch/epc/cause/tval/tvec, delegation,
+  // counters and fflags take effect at commit, so they do not flush.
+  // Unknown CSRs flush (conservative).
+  localparam logic [63:0] CSR_FLUSH_MASK = 64'h0000_003F_007F_FE00;
+  logic c_new_flush;
+  always_comb begin
+    logic [63:0] nv;
+    unique case (c_op)
+      2'd1:    nv = c_src;
+      2'd2:    nv = c_rdata | c_src;
+      default: nv = c_rdata & ~c_src;
+    endcase
+    unique casez (c_addr)
+      12'h300, 12'h100: c_new_flush = ((c_rdata ^ nv) & CSR_FLUSH_MASK) != '0;
+      12'h001, 12'h104, 12'h105, 12'h106, 12'h140, 12'h141, 12'h142, 12'h143, 12'h144,
+      12'h302, 12'h303, 12'h304, 12'h305, 12'h306, 12'h320, 12'h340, 12'h341, 12'h342,
+      12'h343, 12'h344, 12'hB00, 12'hB02:
+               c_new_flush = 1'b0;
+      default: c_new_flush = 1'b1;       // satp, frm, fcsr, anything else
+    endcase
+  end
 
   typedef enum logic [1:0] { SY_IDLE, SY_DFLUSH, SY_DONE } sy_e;
   sy_e sy_st;
@@ -469,7 +505,8 @@ module kz_core
     dc_flush_req = 1'b0;
 
     if (hd_valid[0]) begin
-      if (irq_take && !head_locked && sy_st == SY_IDLE) begin
+      // a WFI at the head completes first, so the interrupt is taken after it
+      if (irq_take && !head_locked && sy_st == SY_IDLE && !(h0.fu == FU_SYS && h0.op == SYS_WFI && !h0.exc)) begin
         t_valid = 1'b1; t_irq = 1'b1; t_code = irq_code; t_tval = '0;
       end else if (h0.fu == FU_SYS && !h0.exc) begin
         unique case (h0.op)
@@ -480,7 +517,7 @@ module kz_core
               c_valid = 1'b1;
               cvec[0] = 1'b1;
               sys_wb = h0.rd_en;
-              if (c_we) begin
+              if (c_we && (c_new_flush || mem_cfg.csr_flush_all)) begin
                 flush = 1'b1; fe_redirect = '{valid: 1'b1, pc: h0.pc + 64'd4};
                 if (c_addr == 12'h180) tlb_flush = 1'b1;
               end
@@ -510,7 +547,7 @@ module kz_core
           SYS_WFI: begin
             if (csr.priv == PRIV_U || (csr.priv == PRIV_S && csr.tw)) begin
               t_valid = 1'b1; t_code = EXC_ILLEGAL; t_tval = {32'd0, h0.raw};
-            end else cvec[0] = 1'b1;   // implemented as a hint (NOP)
+            end else if (irq_pend_local || wfi_cnt == 17'(WFI_TIMEOUT)) cvec[0] = 1'b1;
           end
           SYS_FENCE: begin
             if (stq_empty) cvec[0] = 1'b1;
@@ -593,6 +630,12 @@ module kz_core
   assign wk_valid[WB_SYS] = wbb[WB_SYS].valid;
   assign wk_tag[WB_SYS]   = wbb[WB_SYS].pdst;
 
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) wfi_cnt <= '0;
+    else if (hd_valid[0] && hd[0].uop.fu == FU_SYS && hd[0].uop.op == SYS_WFI && !cvec[0] && !flush) wfi_cnt <= wfi_cnt + 1'b1;
+    else wfi_cnt <= '0;
+  end
+
   // fence.i state machine
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) sy_st <= SY_IDLE;
@@ -652,6 +695,71 @@ module kz_core
     if (commit_cnt == 0 && !t_valid) begin
       kz_stat(ST_ROB_STALL, 1);
       if (hd_valid[0] && !hd[0].done && hd[0].uop.fu == FU_MEM) kz_stat(ST_ROB_MEM, 1);
+    end
+  end
+
+  // ---- top-down commit-slot accounting ----
+  logic td_bs_pend;      // a mispredict was resolved; decode waits for its flush
+  logic td_recov;        // refilling after a flush
+  logic td_recov_mis;    // ... which was a mispredict flush
+  logic td_misp;         // a mispredicted branch commits (and flushes) this cycle
+  always_comb begin
+    td_misp = 1'b0;
+    for (int i = 0; i < COMMIT_W; i++) if (cvec[i] && hd[i].mispred) td_misp = 1'b1;
+  end
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin td_bs_pend <= 1'b0; td_recov <= 1'b0; td_recov_mis <= 1'b0; end
+    else begin
+      if (flush) begin
+        td_bs_pend <= 1'b0; td_recov <= 1'b1; td_recov_mis <= td_misp && !t_valid;
+      end else begin
+        if (bk_redirect.valid) td_bs_pend <= 1'b1;
+        if (rob_count != 0) td_recov <= 1'b0;
+      end
+    end
+  end
+  always_ff @(posedge clk) if (rst_n) begin
+    int n, lost, c;
+    n = int'(commit_cnt);
+    lost = COMMIT_W - n;
+    kz_stat(TD_RETIRE, n);
+    begin
+      int d;
+      d = 0;
+      for (int i = 0; i < DEC_W; i++) if (ds_valid[i]) d++;
+      if (d != 0) kz_stat(TD_DISPATCH, d);
+    end
+    if (hd_valid[0] && hd[0].uop.fu == FU_SYS && hd[0].uop.op == SYS_WFI && n == 0 && !t_valid) begin
+      kz_stat(TD_IDLE, 1);     // idle cycles are reported separately
+      lost = 0;
+    end
+    if (lost > 0) begin
+      if (t_valid) c = TD_TRAP;
+      else if (flush && td_misp) c = TD_BS_MISP;          // slots after a committed mispredict
+      else if (flush) c = TD_SERIAL;                       // CSR write / xRET / fence.i / sfence
+      else if (!hd_valid[n]) begin
+        if (td_recov) c = td_recov_mis ? TD_BS_MISP : TD_BS_FLUSH;
+        else if (td_bs_pend) c = TD_BS_MISP;
+        else if (fe_ic_stall) c = TD_FE_ICACHE;
+        else if (fe_itlb_stall) c = TD_FE_ITLB;
+        else c = TD_FE_OTHER;
+      end else begin
+        rob_entry_t e;
+        logic [ROB_W-1:0] ri;
+        e = hd[n];
+        ri = rob_head + ROB_W'(n);
+        if (e.uop.fu == FU_SYS) c = TD_SERIAL;
+        else if (e.done) c = e.exc ? TD_TRAP : (e.uop.cf != CF_NONE ? TD_CFLIMIT : TD_SERIAL);
+        else unique case (e.uop.fu)
+          FU_MEM:  c = lsu_miss_rob[ri] ? TD_MEM_MISS : lsu_tlb_rob[ri] ? TD_MEM_TLB :
+                       lsu_opnd_rob[ri] ? TD_MEM_OPND : lsu_queue_rob[ri] ? TD_MEM_QUEUE : TD_MEM_OTHER;
+          FU_DIV:  c = TD_DIV;
+          FU_FPU:  c = TD_FPU;
+          FU_MUL:  c = TD_MUL;
+          default: c = TD_CORE;
+        endcase
+      end
+      kz_stat(c, lost);
     end
   end
   import "DPI-C" function void kz_trace_commit(input longint pc, input int insn, input int rvc,
