@@ -6,6 +6,7 @@
 # usage: scripts/cosim_all.sh <sim> <dir> [pattern]
 # env: EXTRA (extra simulator plusargs), MAXCYC, TMO (seconds), DIFFOPT (e.g. --skip-counters)
 SIM=${1:?sim}; DIR=${2:?dir}; PAT=${3:-*}
+PATH=$(cd "$(dirname "$0")/.." && pwd)/tools/install/bin:$PATH   # project-local spike
 TMP=$(mktemp -d)
 match=0; mism=0
 for t in "$DIR"/$PAT; do

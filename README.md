@@ -265,6 +265,11 @@ docs/           architecture notes
   dtc for device trees
 * riscv-tests, CoreMark, OpenSBI and Linux sources (cloned separately)
 
+Verilator and Spike can be built into the tree with `scripts/setup_tools.sh`
+(Verilator v5.028 and a pinned Spike commit, installed under
+`tools/install/`, git-ignored; needs g++, autoconf, flex, bison, help2man).
+The Makefile and `scripts/cosim_all.sh` use them in preference to `$PATH`.
+
 ## Quick start
 ```sh
 make sim                 # 2-wide build -> build/obj_2W/Vkz_soc

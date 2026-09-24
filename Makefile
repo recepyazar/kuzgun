@@ -1,5 +1,7 @@
 # Kuzgun build: Verilator simulation model + tests
-VERILATOR ?= verilator
+# Project-local tools (scripts/setup_tools.sh) take precedence over $PATH
+TOOLS_BIN := $(CURDIR)/tools/install/bin
+VERILATOR ?= $(if $(wildcard $(TOOLS_BIN)/verilator),$(TOOLS_BIN)/verilator,verilator)
 BUILD     ?= build
 # Core configuration preset: 1W, 2W (default) or 4W (see rtl/kz_pkg.sv)
 CFG       ?= 2W
