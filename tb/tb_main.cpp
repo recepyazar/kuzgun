@@ -54,7 +54,7 @@ enum { IC_ACC, IC_MISS, IC_STALL, DC_LD, DC_LD_MISS, DC_LD_MERGE, DC_ST_MISS, DC
        DRAM_WR, PF_ISSUE, PF_USEFUL, PF_LATE, DC_MSHR_FULL, L2_RD_MERGE, IPF_ISSUE, IPF_USEFUL,
        IPF_LATE, FDIP_Q, TD_RETIRE, TD_BS_MISP, TD_BS_FLUSH, TD_FE_ICACHE, TD_FE_ITLB, TD_FE_OTHER,
        TD_MEM_MISS, TD_MEM_TLB, TD_MEM_OTHER, TD_DIV, TD_FPU, TD_MUL, TD_CORE, TD_SERIAL, TD_TRAP,
-       TD_CFLIMIT, TD_DISPATCH, TD_MEM_OPND, TD_MEM_QUEUE, TD_IDLE };
+       TD_CFLIMIT, TD_DISPATCH, TD_MEM_OPND, TD_MEM_QUEUE, TD_IDLE, LD_EARLY };
 static void print_topdown() {
   uint64_t tot = 0;
   for (int i = TD_RETIRE; i <= TD_CFLIMIT; i++) tot += st[i];
@@ -92,6 +92,7 @@ static void print_mem_stats(uint64_t inst, uint64_t cycles) {
          (unsigned long long)st[DC_LD], (unsigned long long)st[DC_LD_MISS], pct(st[DC_LD_MISS], st[DC_LD]),
          mpki(st[DC_LD_MISS]), (unsigned long long)st[DC_LD_MERGE], (unsigned long long)st[DC_ST_MISS],
          (unsigned long long)st[DC_PTW_MISS], (unsigned long long)st[DC_WB], (unsigned long long)st[DC_MSHR_FULL]);
+  printf("[kuzgun] LSU: early-woken loads=%llu (%.1f%%)\n", (unsigned long long)st[LD_EARLY], pct(st[LD_EARLY], st[DC_LD]));
   printf("[kuzgun] LSU: M-stage miss-stall cycles=%llu lmq-full cycles=%llu | ROB no-commit=%llu (%.1f%%), "
          "mem op at head=%llu (%.1f%%)\n",
          (unsigned long long)st[LSU_MSTALL], (unsigned long long)st[LMQ_FULL], (unsigned long long)st[ROB_STALL],

@@ -339,17 +339,25 @@ module kz_core
   // ======================================================================
   logic        lsu_r_valid;
   uop_t        lsu_r_uop;
-  logic        dc_ld_req, dc_ld_hit, dc_st_done;
-  logic [55:0] dc_ld_addr;
-  logic [63:0] dc_ld_data;
+  logic        dc_st_done;
+  // D$ load read / response / wait interface
+  logic        dc_rq_r_v, dc_rq_r_gnt, dc_rq_m_v, dc_rq_m_gnt;
+  logic [11:3] dc_rq_r_idx, dc_rq_m_idx;
+  logic        dc_rsp_v, dc_rsp_m, dc_rsp_pa_ok, dc_rsp_hit, dc_rsp_mshr_v, dc_rsp_new, dc_rsp_pf;
+  logic [55:0] dc_rsp_pa, dc_wt_addr;
+  logic [63:0] dc_rsp_data, dc_wt_data;
+  logic [$clog2(DC_MSHR)-1:0] dc_rsp_mshr, dc_wt_mshr;
+  logic        dc_wt_req, dc_wt_hit, dc_wt_gone;
+  logic        ldw_valid, dc_st_urgent;
+  logic [PREG_W-1:0] ldw_tag;
   dc_st_req_t  dc_st;
   logic [COMMIT_CW-1:0] st_commit;
   logic        clear_resv, stq_empty, head_locked;
   logic        ptw_m_req, ptw_m_gnt, ptw_m_rvalid;
   logic [63:0] ptw_m_addr, ptw_m_rdata;
   logic        dc_flush_req, dc_flush_done;
-  logic        dc_ld_mshr_v, dc_ld_mshr_new, dc_ld_mshr_pf, dc_fill_v;
-  logic [$clog2(DC_MSHR)-1:0] dc_ld_mshr, dc_fill_id;
+  logic        dc_fill_v;
+  logic [$clog2(DC_MSHR)-1:0] dc_fill_id;
   logic [511:0] dc_fill_data;
   logic        dc_pf_req, dc_pf_gnt;
   logic [49:0] dc_pf_line;
@@ -361,13 +369,15 @@ module kz_core
     .r_valid(lsu_r_valid), .r_uop(lsu_r_uop), .r_rs1(rd_op(lsu_r_uop.prs1)), .r_rs2(rd_op(lsu_r_uop.prs2)),
     .csr(csr), .tlb_flush,
     .ptw_req(ptw_d_req), .ptw_rsp(ptw_rsp),
-    .dc_ld_req, .dc_ld_addr, .dc_ld_hit, .dc_ld_data,
-    .dc_ld_mshr_v, .dc_ld_mshr, .dc_ld_mshr_new, .dc_ld_mshr_pf,
+    .dc_rq_r_v, .dc_rq_r_idx, .dc_rq_r_gnt, .dc_rq_m_v, .dc_rq_m_idx, .dc_rq_m_gnt,
+    .dc_rsp_v, .dc_rsp_m, .dc_rsp_pa_ok, .dc_rsp_pa, .dc_rsp_hit, .dc_rsp_data,
+    .dc_rsp_mshr_v, .dc_rsp_mshr, .dc_rsp_new, .dc_rsp_pf,
+    .dc_wt_req, .dc_wt_addr, .dc_wt_hit, .dc_wt_data, .dc_wt_gone, .dc_wt_mshr, .dc_st_urgent,
     .dc_fill_v, .dc_fill_id, .dc_fill_data,
     .dc_pf_req, .dc_pf_line, .dc_pf_gnt,
     .dc_st(dc_st), .dc_st_done,
     .io_req, .io_rsp,
-    .wb(wbb[WB_MEM]), .cmpl_a(cmpl[INT_PORTS + 2]), .cmpl_m(cmpl[INT_PORTS + 3]),
+    .wb(wbb[WB_MEM]), .ldw_valid, .ldw_tag, .cmpl_a(cmpl[INT_PORTS + 2]), .cmpl_m(cmpl[INT_PORTS + 3]),
     .st_commit, .clear_resv, .stq_empty, .head_locked,
     .stat_miss_rob(lsu_miss_rob), .stat_tlb_rob(lsu_tlb_rob),
     .stat_opnd_rob(lsu_opnd_rob), .stat_queue_rob(lsu_queue_rob),
@@ -375,16 +385,23 @@ module kz_core
   );
   assign wk_valid[WB_MEM] = wbb[WB_MEM].valid && wbb[WB_MEM].wen;
   assign wk_tag[WB_MEM]   = wbb[WB_MEM].pdst;
+  assign wk_valid[WK_LDE] = ldw_valid;
+  assign wk_tag[WK_LDE]   = ldw_tag;
 
   kz_dcache u_dc (
     .clk, .rst_n,
-    .ld_req(dc_ld_req), .ld_addr(dc_ld_addr), .ld_hit(dc_ld_hit), .ld_data(dc_ld_data),
-    .ld_mshr_v(dc_ld_mshr_v), .ld_mshr(dc_ld_mshr), .ld_mshr_new(dc_ld_mshr_new), .ld_mshr_pf(dc_ld_mshr_pf),
+    .rq_r_v(dc_rq_r_v), .rq_r_idx(dc_rq_r_idx), .rq_r_gnt(dc_rq_r_gnt),
+    .rq_m_v(dc_rq_m_v), .rq_m_idx(dc_rq_m_idx), .rq_m_gnt(dc_rq_m_gnt),
+    .rsp_v(dc_rsp_v), .rsp_m(dc_rsp_m), .rsp_pa_ok(dc_rsp_pa_ok), .rsp_pa(dc_rsp_pa), .rsp_hit(dc_rsp_hit),
+    .rsp_data(dc_rsp_data), .rsp_mshr_v(dc_rsp_mshr_v), .rsp_mshr(dc_rsp_mshr), .rsp_new(dc_rsp_new),
+    .rsp_pf(dc_rsp_pf),
+    .wt_req(dc_wt_req), .wt_addr(dc_wt_addr), .wt_hit(dc_wt_hit), .wt_data(dc_wt_data), .wt_gone(dc_wt_gone),
+    .wt_mshr(dc_wt_mshr),
     .fill_v(dc_fill_v), .fill_id(dc_fill_id), .fill_data(dc_fill_data),
     .pf_req(dc_pf_req), .pf_line(dc_pf_line), .pf_gnt(dc_pf_gnt),
     .ptw_req(ptw_m_req), .ptw_addr(ptw_m_addr[55:0]), .ptw_gnt(ptw_m_gnt), .ptw_rvalid(ptw_m_rvalid),
     .ptw_rdata(ptw_m_rdata),
-    .st(dc_st), .st_done(dc_st_done),
+    .st(dc_st), .st_urgent(dc_st_urgent), .st_done(dc_st_done),
     .flush_req(dc_flush_req), .flush_done(dc_flush_done),
     .mem_req(dc_req), .mem_rsp(dc_rsp)
   );

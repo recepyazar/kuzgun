@@ -1,9 +1,17 @@
 // ============================================================================
 // Load/store unit
 //   memQ (in-order issue FIFO) -> R (operand read, in core) -> A -> M -> WB
+//   R : operands; a load starts its D$ array read from the virtual index
+//       (address bits [11:3] lie inside the page, the D$ is VIPT-safe)
 //   A : address generation, misalignment, DTLB/PTW, permission checks;
-//       stores are written to the STQ and complete here
-//   M : D-cache access with byte-granular store-to-load forwarding,
+//       stores are written to the STQ and complete here.  The load's array
+//       response arrives here: tag compare against the physical address,
+//       store-to-load forwarding from the STQ in the same cycle, and the
+//       merged dword is latched.  A load that has its data and moves to M
+//       wakes its consumers now (early wakeup): M is then guaranteed to
+//       write it back next cycle, so no replay is ever needed.
+//   M : write-back; loads without data (R read not granted, or a miss)
+//       re-read the array, wait for their MSHR or park in the LMQ;
 //       uncached IO loads, LR/SC/AMO (executed non-speculatively at ROB head
 //       with an empty store queue)
 //   LMQ: a plain load that misses the D$ leaves M and parks here together
@@ -40,15 +48,29 @@ module kz_lsu
   // PTW
   output ptw_req_t           ptw_req,
   input  ptw_rsp_t           ptw_rsp,
-  // D-cache
-  output logic               dc_ld_req,
-  output logic [55:0]        dc_ld_addr,
-  input  logic               dc_ld_hit,
-  input  logic [63:0]        dc_ld_data,
-  input  logic               dc_ld_mshr_v,
-  input  logic [$clog2(DC_MSHR)-1:0] dc_ld_mshr,
-  input  logic               dc_ld_mshr_new,
-  input  logic               dc_ld_mshr_pf,
+  // D-cache: load array reads and their response
+  output logic               dc_rq_r_v,
+  output logic [11:3]        dc_rq_r_idx,
+  input  logic               dc_rq_r_gnt,
+  output logic               dc_rq_m_v,
+  output logic [11:3]        dc_rq_m_idx,
+  input  logic               dc_rq_m_gnt,
+  input  logic               dc_rsp_v,
+  input  logic               dc_rsp_m,
+  output logic               dc_rsp_pa_ok,
+  output logic [55:0]        dc_rsp_pa,
+  input  logic               dc_rsp_hit,
+  input  logic [63:0]        dc_rsp_data,
+  input  logic               dc_rsp_mshr_v,
+  input  logic [$clog2(DC_MSHR)-1:0] dc_rsp_mshr,
+  input  logic               dc_rsp_new,
+  input  logic               dc_rsp_pf,
+  output logic               dc_wt_req,
+  output logic [55:0]        dc_wt_addr,
+  input  logic               dc_wt_hit,
+  input  logic [63:0]        dc_wt_data,
+  input  logic               dc_wt_gone,
+  input  logic [$clog2(DC_MSHR)-1:0] dc_wt_mshr,
   input  logic               dc_fill_v,
   input  logic [$clog2(DC_MSHR)-1:0] dc_fill_id,
   input  logic [511:0]       dc_fill_data,
@@ -56,12 +78,15 @@ module kz_lsu
   output logic [49:0]        dc_pf_line,
   input  logic               dc_pf_gnt,
   output dc_st_req_t         dc_st,
+  output logic               dc_st_urgent,
   input  logic               dc_st_done,
   // IO bus
   output io_req_t            io_req,
   input  io_rsp_t            io_rsp,
   // results
   output wb_t                wb,
+  output logic               ldw_valid,       // early wakeup of a load's consumers
+  output logic [PREG_W-1:0]  ldw_tag,
   output cmpl_t              cmpl_a,
   output cmpl_t              cmpl_m,
   // commit
@@ -117,6 +142,17 @@ module kz_lsu
   logic        m_io;
   logic [63:0] m_wdata;     // aligned store data for SC/AMO (rs2)
   logic        m_io_sent;
+  localparam int DMW0 = $clog2(DC_MSHR);
+  // load data tracking (A and M): have = merged dword valid, trk = waiting on MSHR,
+  // fd/fm = store-forwarding snapshot taken with the array response, rqp = read pending
+  logic        a_have, a_trk, a_rqp;
+  logic [63:0] a_raw, a_fd;
+  logic [7:0]  a_fm;
+  logic [DMW0-1:0] a_mshr;
+  logic        m_have, m_trk, m_rqp, m_early;
+  logic [63:0] m_raw_q, m_fd;
+  logic [7:0]  m_fm;
+  logic [DMW0-1:0] m_mshr;
 
   logic        resv_v;
   logic [55:0] resv_a;
@@ -147,6 +183,9 @@ module kz_lsu
     l_wb_v = l_hdv || l_fbv;
     l_wb_i = l_hdv ? l_hdi : l_fbi;
   end
+  // an early-woken load in M owns the write-back port this cycle
+  logic l_fire;
+  assign l_fire = l_wb_v && !(mv && m_early);
   logic [63:0] l_res;
   always_comb begin
     logic [63:0] raw, dw;
@@ -268,7 +307,7 @@ module kz_lsu
     stat_miss_rob = '0;
     stat_tlb_rob  = '0;
     for (int i = 0; i < LQ; i++) if (l_v[i]) stat_miss_rob[l_u[i].rob_idx] = 1'b1;
-    if (mv && !m_io && m_stall && dc_ld_req && !dc_ld_hit) stat_miss_rob[mu.rob_idx] = 1'b1;
+    if (mv && !m_io && m_stall && is_ldt(mu) && !m_have_now) stat_miss_rob[mu.rob_idx] = 1'b1;
     if (av && a_need_ptw) stat_tlb_rob[au.rob_idx] = 1'b1;
     stat_opnd_rob  = '0;
     stat_queue_rob = '0;
@@ -291,9 +330,58 @@ module kz_lsu
   );
   assign ptw_req.vpn   = va[38:12];
 
+  // ------------------------------------------------------------------ store-to-load forwarding
+  function automatic void fwd_scan(input logic [55:0] pa, output logic [63:0] fd, output logic [7:0] fm);
+    fd = '0; fm = '0;
+    // walk from oldest to youngest so younger entries overwrite
+    for (int k = 0; k < STQ_SIZE; k++) begin
+      logic [STQ_W-1:0] e;
+      e = s_head + STQ_W'(k);
+      if (k < s_cnt && s_addr[e] == pa[55:3])
+        for (int b = 0; b < 8; b++) if (s_mask[e][b]) begin fd[b*8 +: 8] = s_data[e][b*8 +: 8]; fm[b] = 1'b1; end
+    end
+  endfunction
+  function automatic logic [63:0] merge(input logic [63:0] fd, input logic [7:0] fm, input logic [63:0] d);
+    logic [63:0] r;
+    for (int b = 0; b < 8; b++) r[b*8 +: 8] = fm[b] ? fd[b*8 +: 8] : d[b*8 +: 8];
+    return r;
+  endfunction
+  function automatic logic is_ldt(input uop_t u);   // reads the D$
+    return (u.op == MEM_LOAD) || (u.op == MEM_LR) || (u.op == MEM_AMO);
+  endfunction
+
+  // ------------------------------------------------------------------ R stage: start the array read
+  // (requested whether or not the load moves to A this cycle, which keeps the
+  // D$ arbiter out of the A/M stall logic; the response is used only if it did)
+  assign dc_rq_r_v   = rv && !flush && is_ldt(ru);
+  assign dc_rq_r_idx = 9'((r_rs1 + ru.imm) >> 3);
+
+  // ------------------------------------------------------------------ A stage: response, forwarding, early wakeup
+  logic        a_pa_ok, a_rsp, a_full, a_new_have, a_new_trk, a_have_e, a_trk_e;
+  logic [63:0] a_cfd, a_new_raw, a_raw_e;
+  logic [7:0]  a_cfm;
+  always_comb begin
+    fwd_scan(a_pa, a_cfd, a_cfm);
+    // an AMO / SC still in M writes the D$ directly (not through the STQ) and
+    // after this load's array read, so the response may be stale: ignore it
+    a_pa_ok    = av && is_ldt(au) && !a_exc && !a_need_ptw && !a_io &&
+                 !(mv && (mu.op == MEM_AMO || mu.op == MEM_SC));
+    a_rsp      = dc_rsp_v && a_rqp;
+    a_full     = a_pa_ok && au.op == MEM_LOAD && &(a_cfm | ~a_mask);
+    a_new_have = a_pa_ok && ((a_rsp && dc_rsp_hit) || a_full);
+    a_new_raw  = merge(a_cfd, a_cfm, dc_rsp_data);
+    a_new_trk  = a_pa_ok && a_rsp && !dc_rsp_hit && dc_rsp_mshr_v && !a_full;
+    a_have_e   = a_have || a_new_have;
+    a_raw_e    = a_have ? a_raw : a_new_raw;
+    a_trk_e    = !a_have_e && (a_trk || a_new_trk);
+  end
+  // wake the consumers now: the load has its data and enters M this cycle,
+  // where it is guaranteed to write back next cycle
+  assign ldw_valid = !mem_cfg.ldwake_off && av && a_go && !a_exc && au.op == MEM_LOAD && !a_io &&
+                     au.rd_en && a_have_e && !flush;
+  assign ldw_tag   = au.pdst;
+
   // ------------------------------------------------------------------ M stage (comb)
-  logic [63:0] fwd_data;
-  logic [7:0]  fwd_mask;
   logic [7:0]  m_bmask;
   always_comb begin
     unique case (mu.msize)
@@ -302,18 +390,6 @@ module kz_lsu
       2'd2: m_bmask = 8'b0000_1111 << m_pa[2:0];
       default: m_bmask = 8'b1111_1111;
     endcase
-    fwd_data = '0; fwd_mask = '0;
-    // walk from oldest to youngest so younger entries overwrite
-    for (int k = 0; k < STQ_SIZE; k++) begin
-      logic [STQ_W-1:0] e;
-      e = s_head + STQ_W'(k);
-      if (k < s_cnt && s_addr[e] == m_pa[55:3]) begin
-        for (int b = 0; b < 8; b++) if (s_mask[e][b]) begin
-          fwd_data[b*8 +: 8] = s_data[e][b*8 +: 8];
-          fwd_mask[b] = 1'b1;
-        end
-      end
-    end
   end
 
   logic        m_done;
@@ -321,21 +397,43 @@ module kz_lsu
   logic [63:0] m_res;
   logic        m_sc_ok;
   logic [63:0] amo_old, amo_new;
+  logic        m_pa_ok, m_rsp, m_full, m_have_now, m_new_trk;
+  logic [63:0] m_cfd, m_hv;
+  logic [7:0]  m_cfm;
+  always_comb begin
+    fwd_scan(m_pa, m_cfd, m_cfm);
+    m_pa_ok = mv && is_ldt(mu) && !m_io;
+    m_rsp   = dc_rsp_v && m_rqp;
+    m_full  = m_pa_ok && mu.op == MEM_LOAD && &(m_cfm | ~m_bmask);
+    if (m_have)                              m_hv = m_raw_q;
+    else if (m_rsp && dc_rsp_hit)            m_hv = merge(m_cfd, m_cfm, dc_rsp_data);
+    else if (m_trk && dc_wt_hit)             m_hv = merge(m_fd, m_fm, dc_wt_data);
+    else                                     m_hv = merge(m_cfd, m_cfm, '0);
+    m_have_now = m_pa_ok && (m_have || (m_rsp && dc_rsp_hit) || (m_trk && dc_wt_hit) || m_full);
+    m_new_trk  = m_pa_ok && m_rsp && !dc_rsp_hit && dc_rsp_mshr_v && !m_full;
+  end
+  assign dc_wt_req   = mv && m_trk && !m_have;
+  assign dc_wt_addr  = m_pa;
+  // M and A read requests (M first); the R-stage read goes on its own port.
+  // A response belongs to whichever stage the requesting op is in now.
+  logic m_need, a_need;
+  assign m_need = m_pa_ok && !m_have_now && !(m_trk && !dc_wt_gone) && !m_rqp && !flush;
+  assign a_need = a_pa_ok && !a_have && !a_trk && !a_rqp && !a_full && !flush;
+  assign dc_rq_m_v   = m_need || a_need;
+  assign dc_rq_m_idx = m_need ? m_pa[11:3] : va[11:3];
+  assign dc_rsp_pa    = m_rqp ? m_pa : a_pa;
+  assign dc_rsp_pa_ok = m_rqp ? m_pa_ok : (a_pa_ok && a_rqp);
+  // committed stores pile up, or an AMO / fence / IO op waits for them
+  assign dc_st_urgent = (s_ccnt >= (STQ_W+1)'(STQ_SIZE / 2)) || (av && (a_io || is_amo_like) && at_head);
 
-  logic m_full_fwd;
-  assign m_full_fwd = &(fwd_mask | ~m_bmask);
-  assign dc_ld_req  = mv && !m_io && (mu.op == MEM_AMO || mu.op == MEM_LR || (mu.op == MEM_LOAD && !m_full_fwd));
-  assign dc_ld_addr = m_pa;
-
-  // a parked load writing back takes the WB port; a plain load in M waits
+  // a parked load writing back takes the WB port; a plain load in M waits,
+  // unless its consumers were woken early (then it has priority)
   logic m_blocked;
-  assign m_blocked = l_wb_v && !m_io && !is_amo_like_m(mu);
+  assign m_blocked = l_wb_v && !m_io && !is_amo_like_m(mu) && !m_early;
   logic m_park;         // plain load miss leaves M for the LMQ
 
   always_comb begin
-    for (int b = 0; b < 8; b++)
-      m_raw[b*8 +: 8] = fwd_mask[b] ? fwd_data[b*8 +: 8] : dc_ld_data[b*8 +: 8];
-    if (m_io) m_raw = io_rsp.rdata;
+    m_raw = m_io ? io_rsp.rdata : m_hv;
   end
 
   function automatic logic [63:0] fmt_load(input logic [63:0] dw, input logic [2:0] off,
@@ -375,7 +473,7 @@ module kz_lsu
 
   // D-cache store port: SC / AMO from M, else STQ drain
   logic m_wr;    // M-stage wants to write
-  assign m_wr = mv && !m_blocked && ((mu.op == MEM_AMO && dc_ld_hit) || (mu.op == MEM_SC && m_sc_ok));
+  assign m_wr = mv && !m_blocked && ((mu.op == MEM_AMO && m_have_now) || (mu.op == MEM_SC && m_sc_ok));
 
   logic drain_v;
   logic [STQ_W-1:0] dh;
@@ -419,7 +517,7 @@ module kz_lsu
       unique case (mu.op)
         MEM_LOAD, MEM_LR: begin
           if (m_io) m_done = m_io_sent && io_rsp.rvalid && !io_st_wait;
-          else      m_done = dc_ld_hit || m_full_fwd;
+          else      m_done = m_have_now;
           m_res = fmt_load(m_raw, m_pa[2:0], mu.msize, mu.munsigned, mu.rd_fp);
         end
         MEM_SC: begin
@@ -427,7 +525,7 @@ module kz_lsu
           m_res  = m_sc_ok ? 64'd0 : 64'd1;
         end
         MEM_AMO: begin
-          m_done = dc_ld_hit && dc_st_done;
+          m_done = m_have_now && dc_st_done;
           m_res  = amo_old;
         end
         default: ;
@@ -435,8 +533,8 @@ module kz_lsu
       if (m_blocked) m_done = 1'b0;
     end
   end
-  assign m_park  =mv && !m_io && mu.op == MEM_LOAD && !m_done && !mem_cfg.nb_off &&
-                   dc_ld_mshr_v && l_free_v && LQ > 0;
+  assign m_park  = mv && !m_io && mu.op == MEM_LOAD && !m_have_now && !mem_cfg.nb_off && LQ > 0 &&
+                   l_free_v && ((m_trk && !dc_wt_gone) || m_new_trk);
   assign m_stall = mv && !m_done && !m_park;
   assign head_locked = mv && (m_io || is_amo_like_m(mu));
 
@@ -447,7 +545,7 @@ module kz_lsu
   always_comb begin
     wb = '0;
     cmpl_m = '0;
-    if (l_wb_v) begin
+    if (l_fire) begin
       wb.valid   = !flush;
       wb.pdst    = l_u[l_wb_i].pdst;
       wb.wen     = l_u[l_wb_i].rd_en;
@@ -491,7 +589,7 @@ module kz_lsu
     if (av && a_go && !a_exc && au.op == MEM_STORE && !flush)
       $display("%0t LSU ST  pc=%h va=%h pa=%h data=%h mask=%b rob=%0d", $time, au.pc, va, a_pa, a_sdata, a_mask, au.rob_idx);
     if (mv && m_done && !flush)
-      $display("%0t LSU LD  pc=%h pa=%h hit=%b fwd=%b raw=%h res=%h stq_cnt=%0d", $time, mu.pc, m_pa, dc_ld_hit, fwd_mask, m_raw, m_res, s_cnt);
+      $display("%0t LSU LD  pc=%h pa=%h raw=%h res=%h early=%b stq_cnt=%0d", $time, mu.pc, m_pa, m_raw, m_res, m_early, s_cnt);
     if (dc_st.valid && dc_st_done)
       $display("%0t LSU DRN addr=%h data=%h mask=%b", $time, dc_st.addr, dc_st.data, dc_st.mask);
   end
@@ -505,6 +603,9 @@ module kz_lsu
       s_head <= '0; s_cmt <= '0; s_tail <= '0; s_cnt <= '0; s_ccnt <= '0;
       rv <= 1'b0; ru <= '0; av <= 1'b0; au <= '0; a_rs1 <= '0; a_rs2 <= '0;
       mv <= 1'b0; mu <= '0; m_pa <= '0; m_io <= 1'b0; m_wdata <= '0; m_io_sent <= 1'b0;
+      a_have <= 1'b0; a_trk <= 1'b0; a_rqp <= 1'b0; a_raw <= '0; a_fd <= '0; a_fm <= '0; a_mshr <= '0;
+      m_have <= 1'b0; m_trk <= 1'b0; m_rqp <= 1'b0; m_early <= 1'b0; m_raw_q <= '0; m_fd <= '0; m_fm <= '0;
+      m_mshr <= '0;
       resv_v <= 1'b0; resv_a <= '0;
       pf_v <= 1'b0; pf_vpn <= '0; pf_is_pf <= 1'b0;
       io_st_wait <= 1'b0;
@@ -516,15 +617,15 @@ module kz_lsu
           l_hd[i] <= 1'b1;
           l_d[i]  <= dc_fill_data[l_off[i][5:3]*64 +: 64];
         end
-      if (l_wb_v) l_v[l_wb_i] <= 1'b0;
+      if (l_fire) l_v[l_wb_i] <= 1'b0;
       if (m_park && !flush) begin
         l_v[l_free_i]   <= 1'b1;
         l_hd[l_free_i]  <= 1'b0;
         l_u[l_free_i]   <= mu;
         l_off[l_free_i] <= m_pa[5:0];
-        l_fd[l_free_i]  <= fwd_data;
-        l_fm[l_free_i]  <= fwd_mask;
-        l_m[l_free_i]   <= dc_ld_mshr;
+        l_fd[l_free_i]  <= m_trk ? m_fd : m_cfd;
+        l_fm[l_free_i]  <= m_trk ? m_fm : m_cfm;
+        l_m[l_free_i]   <= m_trk ? dc_wt_mshr : dc_rsp_mshr;
       end
       if (flush) for (int i = 0; i < LQ; i++) l_v[i] <= 1'b0;
 
@@ -571,6 +672,7 @@ module kz_lsu
         rv <= 1'b0; av <= 1'b0;
         // an in-flight IO load cannot be flushed (head_locked prevents it)
         mv <= 1'b0; m_io_sent <= 1'b0;
+        a_rqp <= 1'b0; m_rqp <= 1'b0; m_early <= 1'b0;
       end else begin
         // ---------------- memQ ----------------
         logic [MEMQ_W:0]   cnt;
@@ -604,15 +706,29 @@ module kz_lsu
         // ---------------- A stage ----------------
         if (r_go) begin
           av <= 1'b1; au <= ru; a_rs1 <= r_rs1; a_rs2 <= r_rs2;
+          a_rqp <= dc_rq_r_gnt && dc_rq_r_v; a_have <= 1'b0; a_trk <= 1'b0;
         end else if (av && (a_go || a_exc)) begin
-          av <= 1'b0;
+          av <= 1'b0; a_rqp <= 1'b0;
+        end else if (av) begin               // stays in A: keep what the response gave
+          a_rqp <= a_need && !m_need && dc_rq_m_gnt;
+          if (a_new_have && !a_have) begin a_have <= 1'b1; a_raw <= a_new_raw; end
+          if (a_new_trk && !a_trk) begin a_trk <= 1'b1; a_mshr <= dc_rsp_mshr; a_fd <= a_cfd; a_fm <= a_cfm; end
         end
 
         // ---------------- M stage ----------------
         if (av && a_go && !a_exc && au.op != MEM_STORE) begin
           mv <= 1'b1; mu <= au; m_pa <= a_pa; m_io <= a_io; m_wdata <= a_rs2; m_io_sent <= 1'b0;
+          m_have <= a_have_e; m_raw_q <= a_raw_e;
+          m_trk <= a_trk_e; m_mshr <= a_trk ? a_mshr : dc_rsp_mshr;
+          m_fd <= a_trk ? a_fd : a_cfd; m_fm <= a_trk ? a_fm : a_cfm;
+          m_rqp <= a_need && !m_need && dc_rq_m_gnt; m_early <= ldw_valid;
         end else if (mv && (m_done || m_park)) begin
-          mv <= 1'b0;
+          mv <= 1'b0; m_rqp <= 1'b0; m_early <= 1'b0;
+        end else if (mv) begin
+          m_have <= m_have_now; m_raw_q <= m_hv;
+          m_rqp <= m_need && dc_rq_m_gnt;
+          if (m_new_trk) begin m_trk <= 1'b1; m_mshr <= dc_rsp_mshr; m_fd <= m_cfd; m_fm <= m_cfm; end
+          else if (m_trk && dc_wt_gone) m_trk <= 1'b0;
         end
         if (mv && m_io && io_req.valid && !io_req.we && io_rsp.gnt) m_io_sent <= 1'b1;
 
@@ -626,20 +742,21 @@ module kz_lsu
   end
 `ifdef KZ_TRACE
   import "DPI-C" function void kz_stat(input int id, input int n);
-  logic m_counted;     // miss of the load in M already counted
-  always_ff @(posedge clk) begin
-    if (!rst_n || flush || (av && a_go && !a_exc && au.op != MEM_STORE)) m_counted <= 1'b0;
-    else if (dc_ld_req && dc_ld_mshr_v) m_counted <= 1'b1;
-  end
   always_ff @(posedge clk) if (rst_n && !flush) begin
     if (av && a_go && !a_exc && au.op == MEM_LOAD && !a_io) kz_stat(ST_DC_LD, 1);
     if (mv && !m_io && m_stall) kz_stat(ST_LSU_MSTALL, 1);
-    if (dc_ld_req && dc_ld_mshr_v && !m_counted) begin
-      kz_stat(dc_ld_mshr_new ? ST_DC_LD_MISS : ST_DC_LD_MERGE, 1);
-      if (dc_ld_mshr_pf) kz_stat(ST_PF_LATE, 1);
+    if (dc_rsp_v && dc_rsp_pa_ok && !dc_rsp_hit) begin
+      if (dc_rsp_mshr_v) begin
+        kz_stat(dc_rsp_new ? ST_DC_LD_MISS : ST_DC_LD_MERGE, 1);
+        if (dc_rsp_pf) kz_stat(ST_PF_LATE, 1);
+      end else kz_stat(ST_DC_MSHR_FULL, 1);
     end
-    if (dc_ld_req && !dc_ld_hit && !dc_ld_mshr_v) kz_stat(ST_DC_MSHR_FULL, 1);
-    if (mv && mu.op == MEM_LOAD && dc_ld_mshr_v && !l_free_v && !mem_cfg.nb_off) kz_stat(ST_LMQ_FULL, 1);
+    if (mv && mu.op == MEM_LOAD && !m_have_now && (m_trk || m_new_trk) && !l_free_v && !mem_cfg.nb_off)
+      kz_stat(ST_LMQ_FULL, 1);
+    if (ldw_valid) kz_stat(ST_LD_EARLY, 1);
   end
+  // the early wakeup relies on M writing the load back in the next cycle
+  always_ff @(posedge clk) if (rst_n && mv && m_early && !flush && !m_done)
+    $error("LSU: early-woken load at pc %h did not complete in M", mu.pc);
 `endif
 endmodule

@@ -323,7 +323,8 @@ package kz_pkg;
   localparam int WB_FPU   = INT_PORTS + 3;
   localparam int WB_SYS   = INT_PORTS + 4;
   localparam int NUM_WB   = INT_PORTS + 5;
-  localparam int NUM_WAKE = NUM_WB;
+  localparam int WK_LDE   = NUM_WB;          // early (A-stage) wakeup of a load that has its data
+  localparam int NUM_WAKE = NUM_WB + 1;
   // completion ports: int ports, MUL, DIV, LSU(A), LSU(M), FPU
   localparam int NCMPL    = INT_PORTS + 5;
 
@@ -493,6 +494,7 @@ package kz_pkg;
   localparam int TD_MEM_OPND    = 45;  // backend: memory op in memQ waiting for its operands
   localparam int TD_MEM_QUEUE   = 46;  // backend: memory op ready but behind older ones in the in-order memQ
   localparam int TD_IDLE        = 47;  // WFI waiting for an interrupt (not part of the slot total)
+  localparam int ST_LD_EARLY    = 48;  // loads whose consumers were woken early (from the A stage)
 
   // Run-time "chicken bits" for the memory hierarchy (simulator plusargs
   // +no-l2 +no-nb +no-pf +pf-dist=N +no-inb +no-ipf +fdip), so one build covers every
@@ -506,6 +508,7 @@ package kz_pkg;
     logic ipf_off;     // all I$ prefetching disabled
     logic fdip_on;     // fetch-directed (BTB run-ahead) I-prefetch enabled (+fdip)
     logic csr_flush_all; // flush the pipeline on every CSR write (+csr-flush-all)
+    logic ldwake_off;    // wake load consumers at write-back only (+no-ldwake)
   } mem_cfg_t;
 
   // Uncached IO port (dword-aligned address, byte lanes)
