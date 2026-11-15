@@ -198,6 +198,7 @@ int main(int argc, char **argv) {
   const char *elf = nullptr;
   const char *trace = nullptr;
   const char *dtb_path = nullptr;
+  std::vector<std::string> loads;            // +load=<file>@<addr>: raw file into DRAM (e.g. an initrd)
   const char *cosim_isa = "rv64gcb_zicntr";  // +cosim-isa=<Spike ISA string>
   const char *cov_path = "coverage.dat";   // +cov=<file> (coverage builds: make cov)
   uint64_t max_cycles = 20000000;
@@ -214,6 +215,7 @@ int main(int argc, char **argv) {
     else if (a == "+uart-ts") uart_ts = true;
     else if (a == "+trace-cyc") trace_cyc = true;
     else if (a == "+cosim") cosim_on = true;
+    else if (a.rfind("+load=", 0) == 0) loads.push_back(argv[i] + 6);
     else if (a.rfind("+cosim-isa=", 0) == 0) cosim_isa = argv[i] + 11;
     else if (a.rfind("+cov=", 0) == 0) cov_path = argv[i] + 5;
     else if (a.rfind("+progress=", 0) == 0) progress = strtoull(argv[i] + 10, nullptr, 0);
@@ -227,6 +229,17 @@ int main(int argc, char **argv) {
     std::ifstream df(dtb_path, std::ios::binary);
     dtb.assign((std::istreambuf_iterator<char>(df)), std::istreambuf_iterator<char>());
     if (dtb.empty()) { fprintf(stderr, "cannot read dtb %s\n", dtb_path); return 2; }
+  }
+  for (const std::string &l : loads) {
+    size_t at = l.rfind('@');
+    if (at == std::string::npos) { fprintf(stderr, "+load needs <file>@<addr>\n"); return 2; }
+    uint64_t addr = strtoull(l.c_str() + at + 1, nullptr, 0);
+    std::ifstream lf(l.substr(0, at), std::ios::binary);
+    std::vector<char> d((std::istreambuf_iterator<char>(lf)), std::istreambuf_iterator<char>());
+    if (d.empty() || !in_dram(addr) || !in_dram(addr + d.size() - 1)) {
+      fprintf(stderr, "cannot load %s at 0x%llx\n", l.c_str(), (unsigned long long)addr); return 2;
+    }
+    memcpy(&dram[addr - DRAM_BASE], d.data(), d.size());
   }
   brom_init(info.entry, dtb);
   if (cosim_on) cosim_init(dram.data(), DRAM_BASE, DRAM_SIZE, brom.data(), BROM_BASE, brom.size(), cosim_isa);

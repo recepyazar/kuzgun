@@ -364,6 +364,7 @@ scripts/regress.sh 2W
 +cov=<file>          coverage output of a `make cov` build (default coverage.dat)
 +cosim               lock-step co-simulation against Spike (stops at the first difference)
 +cosim-isa=<isa>     Spike ISA string for +cosim (default rv64gcb_zicntr)
++load=<file>@<addr>  copy a raw file into DRAM (e.g. an initrd, see scripts/build_utest.sh)
 ```
 
 ### Verification
@@ -375,6 +376,8 @@ tools/install/venv/bin/python3 scripts/riscv_dv.py <riscv-dv> build/dv 100 1   #
 make cov && scripts/coverage.sh build/cov_2W/Vkz_soc build/cov build/isa build/arch/elf
 scripts/lockstep_all.sh build/obj_2W/Vkz_soc build/isa  # lock-step co-sim per test
 scripts/fuzz.sh build/obj_2W/Vkz_soc 100 1             # lock-step fuzzing -> build/fuzz/
+scripts/build_utest.sh build/utest   # Linux user-space tests as an initrd
+build/obj_2W/Vkz_soc +elf=<fw_payload.elf> +dtb=build/utest/utest.dtb +load=build/utest/utest.cpio@0x8f000000 +cosim
 (cd formal/iq && PATH=$PWD/../../tools/install/bin:$PWD/../../tools/install/venv/bin:$PATH sby -f iq.sby prove)
 build/obj_2W/Vkz_soc +elf=<fw_payload.elf> +dtb=sw/linux/kuzgun.dtb +max-cycles=200000000 +cosim
 ```
