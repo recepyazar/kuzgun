@@ -22,7 +22,8 @@ virtual memory and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.
   vendored in `third_party/cvfpu`
 * Verified commit-for-commit against Spike on riscv-tests
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the microarchitecture.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the microarchitecture and
+[docs/PIPELINE.md](docs/PIPELINE.md) for a block diagram and cycle-by-cycle stage chart.
 
 ## Results (simulation)
 

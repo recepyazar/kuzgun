@@ -9,6 +9,8 @@ is a synchronous SRAM behind a generic wrapper (`rtl/kz_sram.sv`, see
 
 ## Pipeline overview
 
+(Block diagram and per-cycle stage chart: [PIPELINE.md](PIPELINE.md).)
+
 ```
  F  fetch      I$ / BTB SRAMs read with the next fetch pc; this cycle: ITLB,
                tag compare, RVC pre-decode of one aligned FETCH_BYTES block
