@@ -43,14 +43,25 @@ module kz_soc
   //   +csr-flush-all  flush on every CSR write (the original behaviour)
   //   +no-ldwake  wake load consumers at write-back only (no early wakeup)
   //   +bp-1rd     predictor arrays with one read port (updates compete with predictions)
+  // Verification stress (DRAM model only):
+  //   +mem-jitter=N  0..N extra cycles per DRAM read (in order)
+  //   +mem-stall=P   DRAM refuses a request with probability P/128
+  //   +stress-seed=S seed for both
   logic [15:0] mem_lat;
   logic [7:0]  mem_ii;
+  logic [7:0]  mem_jitter;
+  logic [6:0]  mem_stall;
+  logic [31:0] stress_seed;
   mem_cfg_t    mem_cfg;
   initial begin
     int v;
     mem_lat = 16'(MEM_LAT);
     mem_ii  = 8'(MEM_II);
     mem_cfg = '0;
+    mem_jitter = '0; mem_stall = '0; stress_seed = '0;
+    if ($value$plusargs("mem-jitter=%d", v)) mem_jitter = 8'(v);
+    if ($value$plusargs("mem-stall=%d", v))  mem_stall  = 7'(v);
+    if ($value$plusargs("stress-seed=%d", v)) stress_seed = 32'(v);
     if ($value$plusargs("mem-lat=%d", v)) mem_lat = 16'(v);
     if ($value$plusargs("mem-ii=%d", v))  mem_ii  = 8'(v);
     if ($test$plusargs("no-l2")) mem_cfg.l2_off = 1'b1;
@@ -82,7 +93,7 @@ module kz_soc
 
   // ------------------------------------------------------------------ memory
   kz_memsys u_mem (
-    .clk, .rst_n, .cfg(mem_cfg), .mem_lat, .mem_ii,
+    .clk, .rst_n, .cfg(mem_cfg), .mem_lat, .mem_ii, .mem_jitter, .mem_stall, .stress_seed,
     .ic_req, .ic_rsp, .dc_req, .dc_rsp
   );
 

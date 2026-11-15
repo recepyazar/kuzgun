@@ -13,6 +13,9 @@ module kz_memsys
   input  mem_cfg_t    cfg,
   input  logic [15:0] mem_lat,
   input  logic [7:0]  mem_ii,
+  input  logic [7:0]  mem_jitter,     // DRAM stress knobs (see kz_dram)
+  input  logic [6:0]  mem_stall,
+  input  logic [31:0] stress_seed,
   input  line_req_t   ic_req,
   output line_rsp_t   ic_rsp,
   input  line_req_t   dc_req,
@@ -61,6 +64,7 @@ module kz_memsys
 
   kz_dram u_dram (
     .clk, .rst_n, .lat(mem_lat), .ii(mem_ii),
+    .jitter(mem_jitter), .stall(mem_stall), .seed(stress_seed),
     .req(dr_req), .rsp(dr_rsp)
   );
 endmodule

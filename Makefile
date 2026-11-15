@@ -54,6 +54,25 @@ $(SIM): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
 	@mkdir -p $(BUILD)
 	$(VERILATOR) $(VFLAGS) $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
 
+# Verification builds
+#   cov:   line + toggle coverage (run, then scripts/coverage.sh)
+#   xrand: undriven / uninitialised state randomised; run with
+#          +verilator+rand+reset+2 +verilator+seed+<N> so every seed starts
+#          the arrays and flops without a reset from different values
+COV   := $(BUILD)/cov_$(CFG)/Vkz_soc
+XRAND := $(BUILD)/xr_$(CFG)/Vkz_soc
+.PHONY: cov xrand
+cov: $(COV)
+xrand: $(XRAND)
+$(COV): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
+	@mkdir -p $(BUILD)
+	$(VERILATOR) $(subst $(BUILD)/obj_,$(BUILD)/cov_,$(VFLAGS)) --coverage-line --coverage-toggle \
+	  $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
+$(XRAND): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
+	@mkdir -p $(BUILD)
+	$(VERILATOR) $(subst --x-initial fast,--x-initial unique,$(subst --x-assign fast,--x-assign unique,$(subst $(BUILD)/obj_,$(BUILD)/xr_,$(VFLAGS)))) \
+	  $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
+
 clean:
 	rm -rf $(BUILD)
 

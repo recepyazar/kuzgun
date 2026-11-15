@@ -10,6 +10,9 @@
 #include <elf.h>
 #include "Vkz_soc.h"
 #include "verilated.h"
+#if VM_COVERAGE
+#include "verilated_cov.h"
+#endif
 #include "svdpi.h"
 
 static const uint64_t DRAM_BASE = 0x80000000ull;
@@ -113,7 +116,8 @@ extern "C" void kz_finish(int code) {
   else if ((code & 0xffff) == 0x3333) finish_code = (code >> 16) ? (code >> 16) : 1;
   else finish_code = 0;   // reset request: treat as end of run
 }
-static uint64_t g_cyc = 0;          // current cycle (for +uart-ts)
+static uint64_t g_cyc = 0;          // current cycle (for +uart-ts / +trace-cyc)
+static bool trace_cyc = false;      // +trace-cyc: prefix commit-log lines with the cycle (debug only)
 static bool uart_ts = false, uart_bol = true;
 extern "C" void kz_uart_putc(char c) {
   if (uart_quiet) return;
@@ -125,6 +129,7 @@ extern "C" void kz_uart_putc(char c) {
 extern "C" void kz_trace_commit(long long pc, int insn, int rvc, int rd_en, int rd_fp, int rd,
                                 long long wdata, int priv) {
   if (!trace_fp) return;
+  if (trace_cyc) fprintf(trace_fp, "[%llu] ", (unsigned long long)g_cyc);
   if (rvc)
     fprintf(trace_fp, "core   0: %d 0x%016llx (0x%04x)", priv, (unsigned long long)pc, insn & 0xffff);
   else
@@ -186,6 +191,7 @@ int main(int argc, char **argv) {
   const char *elf = nullptr;
   const char *trace = nullptr;
   const char *dtb_path = nullptr;
+  const char *cov_path = "coverage.dat";   // +cov=<file> (coverage builds: make cov)
   uint64_t max_cycles = 20000000;
   bool quiet = false;
   uint64_t progress = 0;
@@ -198,6 +204,8 @@ int main(int argc, char **argv) {
     else if (a == "+quiet") quiet = true;
     else if (a == "+uart-quiet") uart_quiet = true;
     else if (a == "+uart-ts") uart_ts = true;
+    else if (a == "+trace-cyc") trace_cyc = true;
+    else if (a.rfind("+cov=", 0) == 0) cov_path = argv[i] + 5;
     else if (a.rfind("+progress=", 0) == 0) progress = strtoull(argv[i] + 10, nullptr, 0);
   }
   if (!elf) { fprintf(stderr, "usage: %s +elf=<file> [+trace=<file>] [+max-cycles=N]\n", argv[0]); return 2; }
@@ -256,6 +264,11 @@ int main(int argc, char **argv) {
     print_mem_stats(inst, cycles);
     print_topdown();
   }
+#if VM_COVERAGE
+  Verilated::threadContextp()->coveragep()->write(cov_path);
+#else
+  (void)cov_path;
+#endif
   delete top;
   return rc == 0 ? 0 : 1;
 }

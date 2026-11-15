@@ -41,6 +41,21 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the microarchitecture and
 without misaligned support (both report a failure; counted as `spike-fail`
 by `cosim_all.sh`).  `rv64mi-p-breakpoint` is not built (debug triggers).
 
+### Verification campaigns (2W)
+Everything is checked commit-for-commit against Spike; timing knobs do not
+change the architectural result, so any difference is a bug.
+
+| Campaign | Runs | Result |
+|---|---|---|
+| `scripts/stress.sh`: per seed a random test (ISA / bench / membench) and a random memory system (`+mem-lat` 1..300, `+mem-ii` 1..16, `+mem-jitter` 0..200, `+mem-stall` 0..110/128, chicken bits, `+pf-dist`) | 300 | 300 identical |
+| same with arch-test added and the X-randomised build (`make xrand`, state not set by reset differs per seed) | 400 | 400 identical |
+| `make xrand`, CoreMark with several X seeds | | found the ITTAGE init sweep not running under reset (fixed): cycle counts now independent of the seed |
+| `scripts/riscv_dv.py`: riscv-dv (pygen) random programs, 21 test types, M mode | 21 | 21 identical |
+
+pygen limits what riscv-dv can generate here: no directed instruction
+streams, no sub programs, M-mode boot only (each of these hangs or fails in
+the Python generator), ~2000 instructions per program.
+
 ### Performance (IPC, default memory system: 100-cycle DRAM, L2, non-blocking I$ and D$, prefetchers)
 | Benchmark | 1W | 2W | 4W |
 |---|---|---|---|
@@ -322,6 +337,20 @@ scripts/regress.sh 2W
 +cosim-counters      cycle/mcycle read as instret (Spike behaviour) for co-simulation
 +uart-ts             prefix every UART output line with the current cycle
 +csr-flush-all       flush the pipeline on every CSR write (original behaviour)
++mem-jitter=<N>      verification: 0..N extra cycles per DRAM read (in order)
++mem-stall=<P>       verification: DRAM refuses a request with probability P/128
++stress-seed=<S>     seed of the two above
++trace-cyc           prefix commit-log lines with the cycle (debugging)
++cov=<file>          coverage output of a `make cov` build (default coverage.dat)
+```
+
+### Verification
+```sh
+scripts/stress.sh build/obj_2W/Vkz_soc 300 1          # random config stress -> build/stress/
+make xrand && XRAND=1 scripts/stress.sh build/xr_2W/Vkz_soc 300 1
+python3 scripts/build_arch_tests.py <riscv-arch-test 3.x> build/arch
+tools/install/venv/bin/python3 scripts/riscv_dv.py <riscv-dv> build/dv 100 1   # needs pyvsc
+make cov && scripts/coverage.sh build/cov_2W/Vkz_soc build/cov build/isa build/arch/elf
 ```
 
 ### Predictor comparison
