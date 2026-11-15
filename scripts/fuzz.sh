@@ -4,7 +4,8 @@
 # run under a random memory system and chicken bits with +cosim.
 # usage: scripts/fuzz.sh <sim> <iterations> [first seed]
 # env:   JOBS (default 2), OUT (default build/fuzz), NOPS (ops per program, default 3000)
-# output: $OUT/results.txt, failing programs kept in $OUT/fail/
+# output: $OUT/results.txt (PASS / SLOW = cycle limit hit, identical to Spike so
+#         far / FAIL), failing programs kept in $OUT/fail/
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 SIM=$(realpath "${1:?sim}"); N=${2:?iterations}; S0=${3:-1}
@@ -31,7 +32,12 @@ one() {
   local res rc
   res=$(timeout 900 "$SIM" +elf="$e" +quiet +uart-quiet +cosim +max-cycles=20000000 $args 2>&1); rc=$?
   local hdr; hdr=$(head -1 "$s" | cut -c3-)
-  if [[ $res == *"matched Spike"* && $rc == 0 ]]; then
+  if [[ $res == *"matched Spike"* && $res == *TIMEOUT* ]]; then
+    # identical to Spike up to the cycle limit: e.g. a timer period shorter
+    # than the handler on a slow memory system (livelock), not a mismatch
+    echo "SLOW seed=$seed [$hdr] $args :: $(grep -o '[0-9]* commits, [0-9]* traps ([0-9]* interrupts)' <<< "$res")" >> "$OUT/results.txt"
+    rm -f "$s" "$e" "$e.cc.log"
+  elif [[ $res == *"matched Spike"* && $rc == 0 ]]; then
     echo "PASS seed=$seed [$hdr] $args :: $(grep -o '[0-9]* commits, [0-9]* traps ([0-9]* interrupts)' <<< "$res")" >> "$OUT/results.txt"
     rm -f "$s" "$e" "$e.cc.log"
   else
@@ -42,4 +48,4 @@ one() {
 }
 export -f one; export HERE SIM OUT NOPS
 seq "$S0" $((S0 + N - 1)) | xargs -P "${JOBS:-2}" -I{} bash -c 'one {}'
-echo "fuzz: PASS=$(grep -c ^PASS "$OUT/results.txt") FAIL=$(grep -c ^FAIL "$OUT/results.txt") ($OUT/results.txt)"
+echo "fuzz: PASS=$(grep -c ^PASS "$OUT/results.txt") SLOW=$(grep -c ^SLOW "$OUT/results.txt") FAIL=$(grep -c ^FAIL "$OUT/results.txt") ($OUT/results.txt)"

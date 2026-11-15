@@ -562,15 +562,105 @@ package kz_pkg;
   } line_rsp_t;
 
   // Memory hierarchy sizes (see rtl/kz_memsys.sv, rtl/kz_l2.sv, rtl/kz_dcache.sv)
-  localparam int L2_SETS    = 512;             // 512 sets x 8 ways x 64 B = 256 KiB
-  localparam int L2_WAYS    = 8;
+  // memory-hierarchy knobs (override with -DKZ_<NAME>)
+  //   HAS_L2     L2 present (0: the L1s talk to DRAM directly; no L2 logic)
+  //   L2_SETS    L2 sets (512 x 8 ways x 64 B = 256 KiB)
+  //   L2_WAYS    L2 ways
+  //   L2_MSHR    L2 outstanding misses (<= 16)
+  //   IC_SETS    I$ sets (2..64, power of two: VIPT index inside the page)
+  //   IC_WAYS    I$ ways (power of two)
+  //   IC_MSHR    I$ outstanding line fills (<= 16)
+  //   HAS_IPF    I$ next-line / fetch-directed prefetcher present
+  //   DC_SETS    D$ sets (2..64, power of two)
+  //   DC_WAYS    D$ ways (power of two, >= 2)
+  //   DC_MSHR    D$ outstanding line misses (<= 16)
+  //   HAS_DPF    D$ stride prefetcher present
+  //   DC_PF_ENT  stride prefetcher table entries
+  //   ITLB_N     ITLB entries
+  //   DTLB_N     DTLB entries
+`ifdef KZ_HAS_L2
+  localparam int HAS_L2 = `KZ_HAS_L2;
+`else
+  localparam int HAS_L2 = 1;
+`endif
+`ifdef KZ_L2_SETS
+  localparam int L2_SETS = `KZ_L2_SETS;
+`else
+  localparam int L2_SETS = 512;
+`endif
+`ifdef KZ_L2_WAYS
+  localparam int L2_WAYS = `KZ_L2_WAYS;
+`else
+  localparam int L2_WAYS = 8;
+`endif
+`ifdef KZ_L2_MSHR
+  localparam int L2_MSHR = `KZ_L2_MSHR;
+`else
+  localparam int L2_MSHR = 16;
+`endif
+`ifdef KZ_IC_SETS
+  localparam int IC_SETS = `KZ_IC_SETS;
+`else
+  localparam int IC_SETS = 64;
+`endif
+`ifdef KZ_IC_WAYS
+  localparam int IC_WAYS = `KZ_IC_WAYS;
+`else
+  localparam int IC_WAYS = 4;
+`endif
+`ifdef KZ_IC_MSHR
+  localparam int IC_MSHR = `KZ_IC_MSHR;
+`else
+  localparam int IC_MSHR = 8;
+`endif
+`ifdef KZ_HAS_IPF
+  localparam int HAS_IPF = `KZ_HAS_IPF;
+`else
+  localparam int HAS_IPF = 1;
+`endif
+`ifdef KZ_DC_SETS
+  localparam int DC_SETS = `KZ_DC_SETS;
+`else
+  localparam int DC_SETS = 64;
+`endif
+`ifdef KZ_DC_WAYS
+  localparam int DC_WAYS = `KZ_DC_WAYS;
+`else
+  localparam int DC_WAYS = 4;
+`endif
+`ifdef KZ_DC_MSHR
+  localparam int DC_MSHR = `KZ_DC_MSHR;
+`else
+  localparam int DC_MSHR = 16;
+`endif
+`ifdef KZ_HAS_DPF
+  localparam int HAS_DPF = `KZ_HAS_DPF;
+`else
+  localparam int HAS_DPF = 1;
+`endif
+`ifdef KZ_DC_PF_ENT
+  localparam int DC_PF_ENT = `KZ_DC_PF_ENT;
+`else
+  localparam int DC_PF_ENT = 16;
+`endif
+`ifdef KZ_ITLB_N
+  localparam int ITLB_N = `KZ_ITLB_N;
+`else
+  localparam int ITLB_N = 8;
+`endif
+`ifdef KZ_DTLB_N
+  localparam int DTLB_N = `KZ_DTLB_N;
+`else
+  localparam int DTLB_N = 16;
+`endif
   localparam int L2_LAT     = 10;              // L2 hit: request accept -> response (cycles)
-  localparam int L2_MSHR    = 16;
-  localparam int DC_MSHR    = 16;              // D$ outstanding line misses
   localparam int DC_LMQ     = MEMQ_SIZE / 2;   // parked load misses (non-blocking loads)
-  localparam int DC_PF_ENT  = 16;              // stride prefetcher table entries
-  localparam int IC_MSHR    = 8;               // I$ outstanding line fills
   localparam int IC_PF_DEG  = 2;               // I$ next-line prefetch degree
+  function automatic bit pow2(input int n); return n > 0 && (n & (n - 1)) == 0; endfunction
+  typedef logic [(pow2(IC_SETS) && IC_SETS >= 2 && IC_SETS <= 64 && pow2(IC_WAYS)) ? 0 : -1 : 0] chk_ic_t;
+  typedef logic [(pow2(DC_SETS) && DC_SETS >= 2 && DC_SETS <= 64 && pow2(DC_WAYS) && DC_WAYS >= 2) ? 0 : -1 : 0] chk_dc_t;
+  typedef logic [(IC_MSHR >= 1 && IC_MSHR <= 16 && DC_MSHR >= 2 && DC_MSHR <= 16 && L2_MSHR >= 2 && L2_MSHR <= 16) ? 0 : -1 : 0] chk_mshr_t;
+  typedef logic [(pow2(L2_SETS) && pow2(L2_WAYS) && L2_WAYS >= 2) ? 0 : -1 : 0] chk_l2_t;
 
   // Simulation statistics (DPI kz_stat, names in tb/tb_main.cpp)
   localparam int ST_IC_ACC      = 0;   // I$ fetch-block lookups that delivered

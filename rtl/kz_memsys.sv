@@ -47,20 +47,26 @@ module kz_memsys
   line_req_t l2_up_req, l2_dn_req, dr_req;
   line_rsp_t l2_up_rsp, l2_dn_rsp, dr_rsp;
 
+  logic l2_off;                        // bypassed at run time or not built (HAS_L2 = 0)
+  assign l2_off = cfg.l2_off || !HAS_L2;
   always_comb begin
     l2_up_req = up_req;
-    l2_up_req.valid = up_req.valid && !cfg.l2_off;
-    dr_req = cfg.l2_off ? up_req : l2_dn_req;
-    up_rsp    = cfg.l2_off ? dr_rsp : l2_up_rsp;
+    l2_up_req.valid = up_req.valid && !l2_off;
+    dr_req = l2_off ? up_req : l2_dn_req;
+    up_rsp    = l2_off ? dr_rsp : l2_up_rsp;
     l2_dn_rsp = dr_rsp;
-    if (cfg.l2_off) l2_dn_rsp = '0;
+    if (l2_off) l2_dn_rsp = '0;
   end
 
-  kz_l2 u_l2 (
-    .clk, .rst_n,
-    .up_req(l2_up_req), .up_rsp(l2_up_rsp),
-    .dn_req(l2_dn_req), .dn_rsp(l2_dn_rsp)
-  );
+  if (HAS_L2) begin : g_l2
+    kz_l2 u_l2 (
+      .clk, .rst_n,
+      .up_req(l2_up_req), .up_rsp(l2_up_rsp),
+      .dn_req(l2_dn_req), .dn_rsp(l2_dn_rsp)
+    );
+  end else begin : g_no_l2
+    assign l2_up_rsp = '0; assign l2_dn_req = '0;
+  end
 
   kz_dram u_dram (
     .clk, .rst_n, .lat(mem_lat), .ii(mem_ii),

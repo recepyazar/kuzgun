@@ -394,7 +394,7 @@ module kz_core
   assign wk_valid[WK_LDE] = ldw_valid;
   assign wk_tag[WK_LDE]   = ldw_tag;
 
-  kz_dcache u_dc (
+  kz_dcache #(.SETS(DC_SETS), .WAYS(DC_WAYS)) u_dc (
     .clk, .rst_n,
     .rq_r_v(dc_rq_r_v), .rq_r_idx(dc_rq_r_idx), .rq_r_gnt(dc_rq_r_gnt),
     .rq_m_v(dc_rq_m_v), .rq_m_idx(dc_rq_m_idx), .rq_m_gnt(dc_rq_m_gnt),

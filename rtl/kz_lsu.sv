@@ -226,7 +226,7 @@ module kz_lsu
   assign is_st = !is_ld;          // store, SC, AMO
   assign is_amo_like = (au.op == MEM_LR) || (au.op == MEM_SC) || (au.op == MEM_AMO);
 
-  kz_tlb #(.ENTRIES(16)) u_dtlb (
+  kz_tlb #(.ENTRIES(DTLB_N)) u_dtlb (
     .clk, .rst_n, .flush(tlb_flush),
     .l_vpn(va[38:12]), .l_hit(tlb_hit), .l_ppn(tlb_ppn), .l_perm(tlb_perm),
     .f_valid(ptw_rsp.valid && ptw_rsp.is_d && !ptw_rsp.pf && !ptw_rsp.af), .f(ptw_rsp)
@@ -324,12 +324,16 @@ module kz_lsu
   end
 
   // ------------------------------------------------------------------ stride prefetcher
-  kz_dpf u_dpf (
-    .clk, .rst_n, .en(!mem_cfg.pf_off), .pdist(mem_cfg.pf_dist),
-    .t_valid(av && a_go && !a_exc && !a_io && (au.op == MEM_LOAD || au.op == MEM_STORE) && !flush),
-    .t_pc(au.pc), .t_pa(a_pa),
-    .pf_req(dc_pf_req), .pf_line(dc_pf_line), .pf_gnt(dc_pf_gnt)
-  );
+  if (HAS_DPF) begin : g_dpf
+    kz_dpf u_dpf (
+      .clk, .rst_n, .en(!mem_cfg.pf_off), .pdist(mem_cfg.pf_dist),
+      .t_valid(av && a_go && !a_exc && !a_io && (au.op == MEM_LOAD || au.op == MEM_STORE) && !flush),
+      .t_pc(au.pc), .t_pa(a_pa),
+      .pf_req(dc_pf_req), .pf_line(dc_pf_line), .pf_gnt(dc_pf_gnt)
+    );
+  end else begin : g_no_dpf
+    assign dc_pf_req = 1'b0; assign dc_pf_line = '0;
+  end
   assign ptw_req.vpn   = va[38:12];
 
   // ------------------------------------------------------------------ store-to-load forwarding

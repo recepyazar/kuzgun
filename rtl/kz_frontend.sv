@@ -100,7 +100,7 @@ module kz_frontend
   logic        xlat;
   assign xlat = csr.sv39 && (csr.priv != PRIV_M);
 
-  kz_tlb #(.ENTRIES(8)) u_itlb (
+  kz_tlb #(.ENTRIES(ITLB_N)) u_itlb (
     .clk, .rst_n, .flush(tlb_flush),
     .l_vpn(fpc[38:12]), .l_hit(tlb_hit), .l_ppn(tlb_ppn), .l_perm(tlb_perm),
     .f_valid(ptw_rsp.valid && !ptw_rsp.is_d && !ptw_rsp.pf && !ptw_rsp.af), .f(ptw_rsp)
@@ -109,14 +109,17 @@ module kz_frontend
   // --------------------------------------------------------------------------
   // I-cache: SRAM arrays + flop state
   // --------------------------------------------------------------------------
-  localparam int IC_SETS = 64, IC_WAYS = 4, ICW = 2;
-  localparam int IC_TAGW = 44;                     // pa[55:12]
+  // IC_SETS (<= 64: the set index must lie inside the 4 KiB page, VIPT) and
+  // IC_WAYS are knobs (kz_pkg); the tag is the line address above the index
+  localparam int IW      = $clog2(IC_SETS);
+  localparam int ICW     = (IC_WAYS > 1) ? $clog2(IC_WAYS) : 1;
+  localparam int IC_TAGW = 50 - IW;                // pa[55:6+IW]
   localparam int NBK = 64 / FETCH_BYTES;           // data banks (fetch blocks per line)
   localparam int BKI = $clog2(NBK);
   localparam int BKW = FETCH_BYTES * 8;            // bits per way per bank
 
   logic         ic_valid [IC_SETS][IC_WAYS];
-  logic [1:0]   ic_rr    [IC_SETS];
+  logic [ICW-1:0] ic_rr  [IC_SETS];
   logic         ic_pfb   [IC_SETS][IC_WAYS];       // prefetched line, not yet fetched from
 
   // fill buffer: the last line that arrived, not yet written to the arrays
@@ -127,21 +130,21 @@ module kz_frontend
   logic               fb_pf;
 
   logic               ic_twe;                      // write the fill buffer to the arrays this cycle
-  logic [5:0]         ic_aidx;
+  logic [IW-1:0]      ic_aidx;
   logic [IC_WAYS-1:0] fb_wm;
   logic [IC_WAYS*IC_TAGW-1:0] tag_q, tag2_q;
   logic [IC_WAYS*BKW-1:0]     bk_q [NBK];
-  logic [5:0]         p_ridx;                      // tag-copy read set (prefetch check)
+  logic [IW-1:0]      p_ridx;                      // tag-copy read set (prefetch check)
   assign fb_wm   = IC_WAYS'(1) << fb_way;
-  assign ic_aidx = ic_twe ? fb_line[5:0] : fpc_d[11:6];
+  assign ic_aidx = ic_twe ? fb_line[IW-1:0] : fpc_d[6 +: IW];
 
   kz_sram_sp #(.DEPTH(IC_SETS), .WIDTH(IC_WAYS*IC_TAGW), .NSLICE(IC_WAYS)) u_itag (
     .clk, .en(1'b1), .we(ic_twe), .addr(ic_aidx),
-    .wdata({IC_WAYS{fb_line[49:6]}}), .wmask(fb_wm), .rdata(tag_q)
+    .wdata({IC_WAYS{fb_line[49:IW]}}), .wmask(fb_wm), .rdata(tag_q)
   );
   kz_sram_sp #(.DEPTH(IC_SETS), .WIDTH(IC_WAYS*IC_TAGW), .NSLICE(IC_WAYS)) u_itag2 (
-    .clk, .en(1'b1), .we(ic_twe), .addr(ic_twe ? fb_line[5:0] : p_ridx),
-    .wdata({IC_WAYS{fb_line[49:6]}}), .wmask(fb_wm), .rdata(tag2_q)
+    .clk, .en(1'b1), .we(ic_twe), .addr(ic_twe ? fb_line[IW-1:0] : p_ridx),
+    .wdata({IC_WAYS{fb_line[49:IW]}}), .wmask(fb_wm), .rdata(tag2_q)
   );
   for (genvar b = 0; b < NBK; b++) begin : g_ibank
     kz_sram_sp #(.DEPTH(IC_SETS), .WIDTH(IC_WAYS*BKW), .NSLICE(IC_WAYS)) u_idata (
@@ -158,7 +161,7 @@ module kz_frontend
   logic [IC_WAYS-1:0] v2_q;
 
   // I$ fills in flight (non-blocking)
-  localparam int IMW = $clog2(IC_MSHR);
+  localparam int IMW = (IC_MSHR > 1) ? $clog2(IC_MSHR) : 1;
   typedef enum logic [1:0] { I_FREE, I_REQ, I_WAIT } ist_e;
   ist_e         im_st   [IC_MSHR];
   logic [49:0]  im_line [IC_MSHR];
@@ -281,7 +284,7 @@ module kz_frontend
     ic_arr_hit = 1'b0;
     ic_way = '0;
     for (int w = 0; w < IC_WAYS; w++)
-      if (v_q[w] && tag_q[w*IC_TAGW +: IC_TAGW] == pa[55:12]) begin ic_arr_hit = rd_ok; ic_way = ICW'(w); end
+      if (v_q[w] && tag_q[w*IC_TAGW +: IC_TAGW] == pa[55:6+IW]) begin ic_arr_hit = rd_ok; ic_way = ICW'(w); end
     fb_hit = fb_v && fb_line == pa[55:6];
     // the missing line arrives on the fill port this cycle: fetch from it directly
     ic_fill_hit = mem_rsp.rvalid && im_st[fid] == I_WAIT && !im_drop[fid] && im_line[fid] == pa[55:6] && !ic_flush;
@@ -413,7 +416,7 @@ module kz_frontend
   assign stat_ic_stall   = f_want && !ic_hit;
   assign stat_itlb_stall = !halted && need_ptw;
   logic ipf_en;
-  assign ipf_en = !mem_cfg.ipf_off && !mem_cfg.inb_off;
+  assign ipf_en = HAS_IPF && !mem_cfg.ipf_off && !mem_cfg.inb_off;   // (HAS_IPF = 0: no prefetch logic)
 
   // fill arrival / fill-buffer drain
   logic fill_ok;
@@ -441,7 +444,7 @@ module kz_frontend
     pq_fb  = fb_v && fb_line == pq_l;
     pq_arr = 1'b0;
     for (int w = 0; w < IC_WAYS; w++)
-      if (v2_q[w] && tag2_q[w*IC_TAGW +: IC_TAGW] == pq_l[49:6]) pq_arr = 1'b1;
+      if (v2_q[w] && tag2_q[w*IC_TAGW +: IC_TAGW] == pq_l[49:IW]) pq_arr = 1'b1;
   end
 
   // demand miss: new fill, or a late prefetch that becomes a demand fill
@@ -457,7 +460,7 @@ module kz_frontend
   // prefetch candidates: on a demand miss the next IC_PF_DEG lines, on the
   // first fetch from a prefetched line the line IC_PF_DEG ahead
   logic        pfb_arr, tag_hit_pf;
-  assign pfb_arr    = ic_arr_hit && !fb_hit && !ic_fill_hit && ic_pfb[pa[11:6]][ic_way];
+  assign pfb_arr    = ic_arr_hit && !fb_hit && !ic_fill_hit && ic_pfb[pa[6 +: IW]][ic_way];
   assign tag_hit_pf = do_fetch && (pfb_arr || (fb_hit && !ic_fill_hit && fb_pf));
   logic        pc_v [IC_PF_DEG];
   logic [49:0] pc_l [IC_PF_DEG];
@@ -482,7 +485,7 @@ module kz_frontend
     nc = pq_pop ? ipq_cnt - 4'd1 : ipq_cnt;
     p_rline = (nc == 0) ? pc_l[0] : ipq_line[nh];
   end
-  assign p_ridx = p_rline[5:0];
+  assign p_ridx = p_rline[IW-1:0];
 
   logic [IMW-1:0] rq_i;
   logic           rq_v;
@@ -589,7 +592,7 @@ module kz_frontend
       p_rv_q <= !ic_twe;
       p_line_q <= p_rline;
       for (int w = 0; w < IC_WAYS; w++) begin
-        v_q[w]  <= ic_valid[fpc_d[11:6]][w] && !ic_flush;
+        v_q[w]  <= ic_valid[fpc_d[6 +: IW]][w] && !ic_flush;
         v2_q[w] <= ic_valid[p_ridx][w] && !ic_flush;
       end
       byp_v   <= bw_we && bw_idx == btb_idx(fpc_d);
@@ -597,22 +600,22 @@ module kz_frontend
       byp_e   <= bw_e;
 
       // ---------------- I-cache fills ----------------
-      if (pfb_arr && do_fetch) ic_pfb[pa[11:6]][ic_way] <= 1'b0;
+      if (pfb_arr && do_fetch) ic_pfb[pa[6 +: IW]][ic_way] <= 1'b0;
       if (fb_hit && do_fetch && !ic_fill_hit) fb_pf <= 1'b0;
       if (ic_twe) begin                          // fill buffer -> arrays
-        ic_valid[fb_line[5:0]][fb_way] <= 1'b1;
-        ic_pfb[fb_line[5:0]][fb_way]   <= fb_pf && !(fb_hit && do_fetch && !ic_fill_hit);
+        ic_valid[fb_line[IW-1:0]][fb_way] <= 1'b1;
+        ic_pfb[fb_line[IW-1:0]][fb_way]   <= fb_pf && !(fb_hit && do_fetch && !ic_fill_hit);
         fb_v <= 1'b0;
       end
       if (rq_v && mem_rsp.gnt) im_st[rq_i] <= I_WAIT;
       if (mem_rsp.rvalid) begin
         if (fill_ok) begin
-          logic [5:0] s;
+          logic [IW-1:0] s;
           logic [ICW-1:0] vw;
           logic found;
           logic [IC_WAYS-1:0] excl;              // way the fill buffer is draining into now
-          s = im_line[fid][5:0];
-          for (int w = 0; w < IC_WAYS; w++) excl[w] = fb_v && fb_line[5:0] == s && fb_way == ICW'(w);
+          s = im_line[fid][IW-1:0];
+          for (int w = 0; w < IC_WAYS; w++) excl[w] = fb_v && fb_line[IW-1:0] == s && fb_way == ICW'(w);
           found = 1'b0; vw = ic_rr[s];
           for (int w = 0; w < IC_WAYS; w++)
             if (!found && !ic_valid[s][w] && !excl[w]) begin found = 1'b1; vw = ICW'(w); end

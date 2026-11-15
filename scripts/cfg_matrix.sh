@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Configuration matrix: build every configuration listed in <list> (one per
+# line: "<CFG> <DEFS...>", e.g. "2W -DKZ_BP_DIR=2 -DKZ_HAS_L2=0"; # comments)
+# and run the lock-step regression on it (ISA, arch-test, bench, directed),
+# a short fuzz campaign and CoreMark.  Correctness must not depend on the
+# configuration, so every line must come out with MISMATCH=0.
+# usage: scripts/cfg_matrix.sh <list> [out.log]
+# env:   FUZZ (seeds per configuration, default 60), BJOBS (parallel builds, default 2),
+#        MEMBENCH=1 (also the memory microbenchmarks, long)
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+cd "$HERE"
+LIST=${1:?config list}; LOG=${2:-build/cfg_matrix.log}
+grep -vE '^\s*(#|$)' "$LIST" > build/.cfg_matrix.lst
+: > "$LOG"
+# builds (in parallel)
+while read -r cfg defs; do echo "$cfg|$defs"; done < build/.cfg_matrix.lst |
+  xargs -P "${BJOBS:-2}" -I{} bash -c 'IFS="|" read c d <<< "{}";
+    make sim CFG=$c DEFS="$d" > build/make_$(printf "%s %s" "$c" "$d" | md5sum | cut -c1-8).log 2>&1 ||
+    echo "BUILD FAILED: $c $d"' >> "$LOG"
+while read -r cfg defs; do
+  S=$(make -s simpath CFG=$cfg DEFS="$defs")
+  echo "=== $cfg $defs" >> "$LOG"
+  if [ ! -x "$S" ]; then echo "  no binary" >> "$LOG"; continue; fi
+  for d in build/isa build/arch/elf build/bench_cs build/directed; do
+    echo "  $(basename $d): $(JOBS=3 scripts/lockstep_all.sh "$S" "$d" 2>&1 | tail -1)" >> "$LOG"
+  done
+  if [ "${MEMBENCH:-0}" = 1 ]; then
+    echo "  membench: $(TMO=3000 MAXCYC=80000000 JOBS=3 scripts/lockstep_all.sh "$S" build/membench 2>&1 | tail -1)" >> "$LOG"
+  fi
+  tag=$(printf '%s %s' "$cfg" "$defs" | md5sum | cut -c1-8)
+  rm -rf "build/fuzz_m_$tag"
+  echo "  $(OUT=build/fuzz_m_$tag JOBS=3 scripts/fuzz.sh "$S" "${FUZZ:-60}" 30000 | tail -1)" >> "$LOG"
+  echo "  coremark: $("$S" +elf=build/bench/coremark.riscv +uart-quiet 2>&1 | grep -oE 'IPC=[0-9.]+|accuracy=[0-9.]+%' | tr '\n' ' ')" >> "$LOG"
+done < build/.cfg_matrix.lst
+grep -c "MISMATCH=[1-9]" "$LOG" | sed 's/^/configurations with mismatches: /' >> "$LOG"
+cat "$LOG"
