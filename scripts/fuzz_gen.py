@@ -232,9 +232,8 @@ rvtest_entry_point:
   add   t1, t1, s11
   sd    t1, 0(t0)
   li    t0, 0x80
-  csrs  mie, t0
-  csrsi mstatus, 8
-1:
+  csrs  mie, t0                   # (mstatus.MIE stays 0 until the mret below:
+1:                                #  an interrupt here would overwrite mepc / MPP)
   li    t0, {1 if vm else 0}
   beqz  t0, 2f
   la    t0, pt_root
@@ -259,9 +258,10 @@ rvtest_entry_point:
 
 body:
 {body}
-  li    t5, 1
-  la    t6, tohost
-3:sd    t5, 0(t6)
+  # (x3 / x28: registers the trap handler does not touch)
+  li    x3, 1
+  la    x28, tohost
+3:sd    x3, 0(x28)
   j     3b
 
   .align 4
