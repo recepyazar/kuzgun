@@ -138,4 +138,22 @@ module kz_rename
       busy[0] <= 1'b0;
     end
   end
+`ifdef KZ_ASSERT
+  // free list conservation: the committed state maps 64 architectural
+  // registers onto distinct physical registers, all others are free
+  always_ff @(posedge clk) if (rst_n) begin
+    assert ((PREG_W+1)'(fl_tail - fl_chead) == (PREG_W+1)'(NUM_PREG - 64))
+      else $error("rename: committed free list holds %0d, expected %0d", fl_tail - fl_chead, NUM_PREG - 64);
+    assert (fl_tail - fl_head <= (PREG_W+1)'(NUM_PREG - 64))
+      else $error("rename: speculative free count %0d too large", fl_tail - fl_head);
+    begin
+      logic [NUM_PREG-1:0] seen;
+      seen = '0;
+      for (int i = 0; i < 64; i++) begin
+        assert (!seen[crat[i]]) else $error("rename: committed RAT maps two registers to p%0d", crat[i]);
+        seen[crat[i]] = 1'b1;
+      end
+    end
+  end
+`endif
 endmodule

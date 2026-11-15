@@ -417,4 +417,12 @@ module kz_l2
     if (p1_go && p1_op == OP_WR && !h1) kz_stat(ST_L2_WR_MISS, 1);
   end
 `endif
+`ifdef KZ_ASSERT
+  always_ff @(posedge clk) if (rst_n) begin
+    for (int i = 0; i < NM; i++)
+      for (int j = i + 1; j < NM; j++)
+        assert (m_st[i] == M_FREE || m_st[j] == M_FREE || m_line[i] != m_line[j])
+          else $error("l2: MSHR %0d and %0d both hold line %h", i, j, m_line[i]);
+  end
+`endif
 endmodule

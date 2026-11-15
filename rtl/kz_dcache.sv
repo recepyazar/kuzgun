@@ -671,4 +671,14 @@ module kz_dcache
     if (st_wr && pfb[set_of(st_l)][st_way]) kz_stat(ST_PF_USEFUL, 1);
   end
 `endif
+`ifdef KZ_ASSERT
+  always_ff @(posedge clk) if (rst_n) begin
+    for (int i = 0; i < NM; i++)
+      for (int j = i + 1; j < NM; j++)
+        assert (m_st[i] == M_FREE || m_st[j] == M_FREE || m_line[i] != m_line[j])
+          else $error("dcache: MSHR %0d and %0d both hold line %h", i, j, m_line[i]);
+    assert (!fill_v || m_st[fill_id] == M_WAIT)
+      else $error("dcache: fill for MSHR %0d in state %0d", fill_id, m_st[fill_id]);
+  end
+`endif
 endmodule

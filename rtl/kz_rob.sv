@@ -95,4 +95,8 @@ module kz_rob
       cnt  <= cnt + (ROB_W+1)'(na) - (ROB_W+1)'(commit_cnt);
     end
   end
+`ifdef KZ_ASSERT
+  always_ff @(posedge clk) if (rst_n)
+    assert (cnt <= (ROB_W+1)'(ROB_SIZE)) else $error("rob: count %0d > %0d", cnt, ROB_SIZE);
+`endif
 endmodule

@@ -776,4 +776,13 @@ module kz_lsu
   always_ff @(posedge clk) if (rst_n && mv && m_early && !flush && !m_done)
     $error("LSU: early-woken load at pc %h did not complete in M", mu.pc);
 `endif
+`ifdef KZ_ASSERT
+  always_ff @(posedge clk) if (rst_n) begin
+    assert (s_cnt <= (STQ_W+1)'(STQ_SIZE)) else $error("lsu: STQ count %0d > %0d", s_cnt, STQ_SIZE);
+    assert (s_ccnt <= s_cnt) else $error("lsu: committed stores %0d > stores %0d", s_ccnt, s_cnt);
+    // a side-effect op that completed waits at the head: nothing else may
+    // write memory before it commits
+    assert (!(lk_pend && m_wr)) else $error("lsu: memory write while a completed locked op waits");
+  end
+`endif
 endmodule

@@ -46,7 +46,7 @@ VFLAGS := --cc --exe --build -j 2 --top-module kz_soc -O3 --x-assign fast --x-in
   -Wno-fatal -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME \
   -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-LATCH -Wno-MULTIDRIVEN \
   -Wno-TIMESCALEMOD -Wno-SELRANGE -Wno-ALWCOMBORDER -Wno-BLKANDNBLK -Wno-UNSIGNED -Wno-CMPCONST \
-  +incdir+$(FPU)/common_cells/include -DKZ_TRACE -DKZ_CFG_$(CFG) \
+  +incdir+$(FPU)/common_cells/include -DKZ_TRACE -DKZ_ASSERT --assert -DKZ_CFG_$(CFG) \
   -CFLAGS "-O2 -march=native -std=c++20 -I$(SPIKE_INC)" -LDFLAGS "$(SPIKE_LIBS)" --Mdir $(BUILD)/obj_$(CFG)
 
 SIM := $(BUILD)/obj_$(CFG)/Vkz_soc

@@ -17,6 +17,8 @@ reasoning and the coverage gaps.
 | Reset / init state | `make xrand` (X randomised per seed) | arrays or flops read before they are written |
 | Coverage | `make cov` + `scripts/coverage.sh` | RTL lines / toggles never exercised |
 | System | OpenSBI + Linux boot (also in lock-step, also under stress) | everything together |
+| Fuzzing | `scripts/fuzz.sh` + `fuzz_gen.py`, in lock-step | long random programs in M/S/U with Sv39 and frequent timer interrupts, aliasing memory ops, AMO, LR/SC, FP, traps, under random memory systems |
+| Assertions | `KZ_ASSERT` (default build, ~11 % simulation time) | internal invariants: free list / RAT, MSHR uniqueness, queue bounds, locked-op ordering |
 
 Lock-step co-simulation takes Kuzgun's value for MMIO loads and for reads of
 counters, `mip`/`sip`, PMP registers and `marchid`/`mimpid`; interrupts are
@@ -31,6 +33,15 @@ open entry), no debug triggers (accesses trap on both), `medeleg[0]`.
 | ITTAGE init sweep never ran under reset (tables uninitialised in silicon) | `make xrand`: CoreMark cycles depended on the X seed | 3ede9b2 |
 | AMO / IO op at the ROB head interruptible between completion and commit: executed twice | lock-step Linux boot under `+mem-lat=300 +mem-ii=16 +bp-1rd` | eb92c3d, test `sw/directed/amo_irq.S` |
 | 22 `-v-` ISA tests failed on Spike and Kuzgun alike (lld placed kernel `.sbss` in the test data page) and checked nothing past that point; 21 rv64mi/si tests never built (LLVM weak/global) | reading the co-sim output (`spike-fail`) | de956c1 |
+
+Lock-step results (2W): ISA 320 (+3 failing by design), arch-test 221,
+bench 10, riscv-dv 200, directed 3, 2000 fuzz programs (after two generator
+fixes), Linux boot with the default and four stressed memory systems.
+1W and 4W: ISA, arch-test, bench and the AMO test.  Legal differences found
+while bringing up the lock-step model and handled there: SC after a trap /
+xRET (Kuzgun drops the reservation), PTE reads from unmapped memory (access
+fault), self-modifying code without fence.i (both behaviours legal; the
+generators avoid it).
 
 ## Coverage gaps (line coverage over ISA + arch-test + bench + membench)
 
