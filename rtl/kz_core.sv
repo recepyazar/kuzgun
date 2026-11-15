@@ -24,6 +24,7 @@ module kz_core
   output logic         dbg_st_valid,
   output logic [55:0]  dbg_st_addr,
   output logic [63:0]  dbg_st_data,
+  output logic [7:0]   dbg_st_mask,
   output perf_t        perf
 );
   // ======================================================================
@@ -383,10 +384,10 @@ module kz_core
     .dc_st(dc_st), .dc_st_done,
     .io_req, .io_rsp,
     .wb(wbb[WB_MEM]), .ldw_valid, .ldw_tag, .cmpl_a(cmpl[INT_PORTS + 2]), .cmpl_m(cmpl[INT_PORTS + 3]),
-    .st_commit, .clear_resv, .stq_empty, .head_locked,
+    .st_commit, .clear_resv, .hd_commit(commit_cnt != 0), .stq_empty, .head_locked,
     .stat_miss_rob(lsu_miss_rob), .stat_tlb_rob(lsu_tlb_rob),
     .stat_opnd_rob(lsu_opnd_rob), .stat_queue_rob(lsu_queue_rob),
-    .dbg_st_valid, .dbg_st_addr, .dbg_st_data
+    .dbg_st_valid, .dbg_st_addr, .dbg_st_data, .dbg_st_mask
   );
   assign wk_valid[WB_MEM] = wbb[WB_MEM].valid && wbb[WB_MEM].wen;
   assign wk_tag[WB_MEM]   = wbb[WB_MEM].pdst;

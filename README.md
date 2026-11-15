@@ -52,12 +52,16 @@ change the architectural result, so any difference is a bug.
 | `make xrand`, CoreMark with several X seeds | | found the ITTAGE init sweep not running under reset (fixed): cycle counts now independent of the seed |
 | `scripts/riscv_dv.py`: riscv-dv (pygen) random programs, M mode | 200 | 198 identical in the offline diff (2: riscv-dv writes `misa`, Spike drops B, Kuzgun's `misa` is read-only); 200 clean in lock-step |
 | Lock-step co-simulation (`+cosim`, `scripts/lockstep_all.sh`): ISA / arch-test / bench / riscv-dv | 754 | no mismatch (3 ISA tests fail by design on both: `pmpaddr`, `ma_data` p/v) |
-| Lock-step Linux boot (OpenSBI + Linux 6.6 to `/init` and power-off) | 1 | 39.26 M instructions, 15 726 traps (86 interrupts) identical to Spike, instruction by instruction |
+| Lock-step Linux boot (OpenSBI + Linux 6.6 to `/init` and power-off), default memory system | 1 | 39.26 M instructions, 15 726 traps (86 interrupts), 6.43 M stores identical to Spike, instruction by instruction |
+| Lock-step Linux boot under random memory systems (`+mem-lat` / `+mem-ii` / jitter / stalls / `+no-l2` / `+bp-1rd`) | 4 | found an AMO applied twice when an interrupt arrived between its memory update and its commit (fixed); after the fix all 4 identical (88-104 interrupts each) |
+| `sw/directed/amo_irq.S` (AMO loop under a timer interrupt every mtime tick) | | fails on the unfixed core in every configuration, passes after the fix; 3 336 interrupts identical to Spike in lock-step |
 
 **Lock-step co-simulation** (`tb/cosim_spike.cc`, `+cosim`): Spike is linked
 into the testbench and replays every commit and trap of Kuzgun on its own
 copy of memory, comparing pc, privilege, retire vs. trap, the register write
-and trap cause / epc / tval on the spot.  Kuzgun's values are taken for
+and trap cause / epc / tval on the spot; every write reaching the D$ / IO
+port (STQ drain, AMO / SC) is matched against Spike's stores in order
+(page offset, byte lanes, data).  Kuzgun's values are taken for
 MMIO loads and for reads of counters, `mip` / `sip`, PMP registers and
 `marchid` / `mimpid`; Spike never takes an interrupt by itself, it gets the
 one Kuzgun takes and must take the same trap.  Legal implementation

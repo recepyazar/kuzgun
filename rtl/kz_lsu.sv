@@ -92,6 +92,7 @@ module kz_lsu
   // commit
   input  logic [COMMIT_CW-1:0] st_commit,     // number of stores committed this cycle
   input  logic               clear_resv,      // trap / xRET
+  input  logic               hd_commit,       // the ROB head commits this cycle
   output logic               stq_empty,
   output logic               head_locked,     // un-interruptible op in flight
   // statistics: ROB entries currently waiting for a D$ miss / a DTLB walk
@@ -102,7 +103,8 @@ module kz_lsu
   // debug: store drain monitor (tohost)
   output logic               dbg_st_valid,
   output logic [55:0]        dbg_st_addr,
-  output logic [63:0]        dbg_st_data
+  output logic [63:0]        dbg_st_data,
+  output logic [7:0]         dbg_st_mask
 );
   // ------------------------------------------------------------------ memQ
   uop_t        q_u   [MEMQ_SIZE];
@@ -536,7 +538,18 @@ module kz_lsu
   assign m_park  = mv && !m_io && mu.op == MEM_LOAD && !m_have_now && !mem_cfg.nb_off && LQ > 0 &&
                    l_free_v && ((m_trk && !dc_wt_gone) || m_new_trk);
   assign m_stall = mv && !m_done && !m_park;
-  assign head_locked = mv && (m_io || is_amo_like_m(mu));
+  // An op with side effects (IO access, LR / SC / AMO) runs at the ROB head
+  // and must not be interrupted once it has started: not while it is in M,
+  // and not in the cycles between its completion (memory already written /
+  // device already read) and its commit, or it would execute twice.
+  logic lk_pend;                       // such an op completed, not committed yet
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n)                                             lk_pend <= 1'b0;
+    else if (flush)                                         lk_pend <= 1'b0;
+    else if (mv && m_done && (m_io || is_amo_like_m(mu)))   lk_pend <= 1'b1;
+    else if (hd_commit)                                     lk_pend <= 1'b0;
+  end
+  assign head_locked = (mv && (m_io || is_amo_like_m(mu))) || lk_pend;
 
   function automatic logic is_amo_like_m(input uop_t u);
     return (u.op == MEM_LR) || (u.op == MEM_SC) || (u.op == MEM_AMO);
@@ -579,10 +592,14 @@ module kz_lsu
   assign a_free = !av || a_go || a_exc;
   assign q_issue = (q_cnt != 0) && (&q_rdy[q_head]) && (!rv || a_free);
 
-  // debug store monitor
-  assign dbg_st_valid = (drain_v && !s_io[dh] && !m_wr && dc_st_done) || (drain_v && s_io[dh] && io_st_done);
-  assign dbg_st_addr  = {s_addr[dh], 3'b000};
-  assign dbg_st_data  = s_data[dh];
+  // debug store monitor: every write accepted by the D$ store port (STQ
+  // drain or M-stage AMO / SC) and every IO store, in memory order
+  logic dbg_io_st;
+  assign dbg_io_st    = drain_v && s_io[dh] && io_st_done;
+  assign dbg_st_valid = (dc_st.valid && dc_st_done) || dbg_io_st;
+  assign dbg_st_addr  = dbg_io_st ? {s_addr[dh], 3'b000} : dc_st.addr;
+  assign dbg_st_data  = dbg_io_st ? s_data[dh] : dc_st.data;
+  assign dbg_st_mask  = dbg_io_st ? s_mask[dh] : dc_st.mask;
 
 `ifdef KZ_DEBUG
   always_ff @(posedge clk) begin

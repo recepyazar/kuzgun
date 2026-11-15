@@ -14,6 +14,7 @@ module kz_soc
   output logic        dbg_st_valid,
   output logic [55:0] dbg_st_addr,
   output logic [63:0] dbg_st_data,
+  output logic [7:0]  dbg_st_mask,
   output logic [63:0] perf_cycles,
   output logic [63:0] perf_instret,
   output logic [63:0] perf_cond_br,
@@ -81,7 +82,7 @@ module kz_soc
     .clk, .rst_n, .mem_cfg,
     .ic_req, .ic_rsp, .dc_req, .dc_rsp, .io_req, .io_rsp,
     .mtip, .msip, .meip(1'b0), .seip(1'b0), .mtime,
-    .dbg_st_valid, .dbg_st_addr, .dbg_st_data, .perf
+    .dbg_st_valid, .dbg_st_addr, .dbg_st_data, .dbg_st_mask, .perf
   );
   assign perf_cycles       = perf.cycles;
   assign perf_instret      = perf.instret;

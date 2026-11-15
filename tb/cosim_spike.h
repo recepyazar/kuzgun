@@ -7,4 +7,6 @@ bool cosim_init(const uint8_t *dram, uint64_t dram_base, uint64_t dram_size,
 // false on a mismatch (details on stderr)
 bool cosim_commit(uint64_t pc, uint32_t insn, bool rvc, bool rd_en, bool rd_fp, int rd, uint64_t wdata, int priv);
 bool cosim_trap(uint64_t epc, int cause, bool irq, uint64_t tval);
+// a write reaching the D$ / IO port (dword address, byte mask), in memory order
+bool cosim_store(uint64_t pa, uint64_t data, uint8_t mask);
 void cosim_report();

@@ -18,6 +18,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <iostream>
 #include <map>
 #include <vector>
@@ -56,7 +57,16 @@ struct Mem : simif_t {
 Mem *g_mem = nullptr;
 processor_t *g_p = nullptr;
 reg_t g_misa = 0;
-uint64_t g_ncommit = 0, g_ntrap = 0, g_nirq = 0;
+uint64_t g_ncommit = 0, g_ntrap = 0, g_nirq = 0, g_nstore = 0;
+
+// Store checking: Spike's memory writes (per committed instruction, virtual
+// address) and Kuzgun's writes as they reach the D$ / IO port (physical
+// address, dword + byte mask; AMO / SC write before they commit) are matched
+// in order: page offset, byte lanes and data must agree.
+struct SpSt { uint64_t va, data; unsigned size; uint64_t pc; uint32_t insn; };
+struct KzSt { uint64_t pa, data; uint8_t mask; };
+std::deque<SpSt> g_sst;
+std::deque<KzSt> g_kst;
 
 // recent Kuzgun events, printed on a mismatch
 struct Ev { bool trap; uint64_t pc; uint32_t insn; bool rd_en, rd_fp; int rd; uint64_t v; int priv; };
@@ -117,11 +127,15 @@ bool step_noirq(uint32_t insn) {
   reg_t mie = s->mie->read(), mip = s->mip->read();
   if (touches_ie) s->mip->backdoor_write_with_mask(~(reg_t)0, 0);
   else g_p->put_csr(CSR_MIE, 0);
-  reg_t ret0 = s->minstret->read();
+  reg_t ret0 = s->minstret->read(), pc0 = s->pc;
   s->log_reg_write.clear();
+  s->log_mem_write.clear();
   g_mem->mmio_read = false;
   g_p->step(1);
   bool retired = s->minstret->read() != ret0;
+  if (retired)
+    for (auto &w : s->log_mem_write)
+      g_sst.push_back({std::get<0>(w), std::get<1>(w), std::get<2>(w), pc0, insn});
   if (touches_ie) s->mip->backdoor_write_with_mask(~(reg_t)0, mip);
   else g_p->put_csr(CSR_MIE, mie);
   return retired;
@@ -150,6 +164,30 @@ bool force_illegal(uint64_t tval) {
   mmu->flush_icache();
   g_p->put_csr(s->prv == PRV_M ? CSR_MTVAL : CSR_STVAL, tval);
   return !retired;
+}
+
+void dump(const char *why);
+bool match_stores(char *why, size_t wl) {
+  while (!g_sst.empty() && !g_kst.empty()) {
+    SpSt e = g_sst.front();
+    KzSt k = g_kst.front();
+    g_sst.pop_front(); g_kst.pop_front();
+    g_nstore++;
+    unsigned off = e.va & 7;
+    uint8_t mask = (uint8_t)(((1u << e.size) - 1) << off);
+    uint64_t lanes = 0, want = 0;
+    for (unsigned b = 0; b < 8; b++)
+      if (mask >> b & 1) lanes |= 0xffull << (8 * b);
+    want = (e.data << (8 * off)) & lanes;
+    if ((e.va & 0xff8) != (k.pa & 0xff8) || mask != k.mask || (k.data & lanes) != want) {
+      snprintf(why, wl, "store #%llu of 0x%llx (0x%08x): spike va=0x%llx size=%u data=0x%llx, "
+               "kuzgun pa=0x%llx mask=0x%02x data=0x%016llx",
+               (unsigned long long)g_nstore, (unsigned long long)e.pc, e.insn, (unsigned long long)e.va,
+               e.size, (unsigned long long)e.data, (unsigned long long)k.pa, k.mask, (unsigned long long)k.data);
+      return false;
+    }
+  }
+  return true;
 }
 
 bool check_trap_state(uint64_t epc, uint64_t cause, uint64_t tval, bool irq, char *why, size_t wl) {
@@ -219,6 +257,7 @@ bool cosim_commit(uint64_t pc, uint32_t insn, bool rvc, bool rd_en, bool rd_fp, 
   }
   if (csr && csr_of(insn) == CSR_MISA) g_p->put_csr(CSR_MISA, g_misa);
   if (csr && csr_of(insn) >= 0x3a0 && csr_of(insn) <= 0x3ef) open_pmp();
+  if (!match_stores(why, sizeof why)) { dump(why); return false; }
   if (take) return true;
   // WARL bits where the two implementations legally differ: medeleg[0]
   // (instruction-misaligned, cannot occur with C; Spike hardwires it to 0)
@@ -288,7 +327,24 @@ bool cosim_trap(uint64_t epc, int cause, bool irq, uint64_t tval) {
   return true;
 }
 
+bool cosim_store(uint64_t pa, uint64_t data, uint8_t mask) {
+  char why[512];
+  g_kst.push_back({pa, data, mask});
+  if (g_kst.size() > 64) {
+    snprintf(why, sizeof why, "kuzgun wrote memory (pa=0x%llx mask=0x%02x data=0x%016llx) with no matching "
+             "store on spike", (unsigned long long)g_kst.front().pa, g_kst.front().mask,
+             (unsigned long long)g_kst.front().data);
+    dump(why); return false;
+  }
+  if (!match_stores(why, sizeof why)) { dump(why); return false; }
+  return true;
+}
+
 void cosim_report() {
-  fprintf(stderr, "[cosim] lock-step: %llu commits, %llu traps (%llu interrupts) matched Spike\n",
-          (unsigned long long)g_ncommit, (unsigned long long)g_ntrap, (unsigned long long)g_nirq);
+  fprintf(stderr, "[cosim] lock-step: %llu commits, %llu traps (%llu interrupts), %llu stores matched Spike\n",
+          (unsigned long long)g_ncommit, (unsigned long long)g_ntrap, (unsigned long long)g_nirq,
+          (unsigned long long)g_nstore);
+  if (!g_kst.empty() || g_sst.size() > 0)
+    fprintf(stderr, "[cosim] at exit: %zu kuzgun / %zu spike stores not yet matched (in flight)\n",
+            g_kst.size(), g_sst.size());
 }

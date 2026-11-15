@@ -244,6 +244,9 @@ int main(int argc, char **argv) {
   for (; cyc < max_cycles; cyc++) {
     g_cyc = cyc;
     top->clk = 1; top->eval();
+    if (cosim_on && top->dbg_st_valid && finish_code < 0 &&
+        !cosim_store(top->dbg_st_addr, top->dbg_st_data, top->dbg_st_mask))
+      finish_code = 99;
     if (top->dbg_st_valid && info.tohost && (top->dbg_st_addr & ~7ull) == (info.tohost & ~7ull)) {
       uint64_t v = top->dbg_st_data;
       if (v & 1) { rc = (int)(v >> 1); break; }
