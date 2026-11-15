@@ -1,0 +1,37 @@
+# Formal check of the issue queue (rtl/kz_iq.sv, `ifdef FORMAL block):
+# no entry issued twice, issued entries valid / ready / allowed, entries
+# conserved, oldest-first select.  Tasks: bmc / prove on N=4, 2 ports;
+# prove_2w (N=16, 2 ports) and prove_4w (N=32, 3 ports, DEC_W=4).
+# run: tools/install/bin/sby -f formal/iq/iq.sby   (needs z3: tools/install/venv/bin)
+[tasks]
+bmc
+prove
+prove_2w
+prove_4w
+
+[options]
+bmc: mode bmc
+bmc: depth 16
+prove: mode prove
+prove: depth 8
+prove_2w: mode prove
+prove_2w: depth 8
+prove_4w: mode prove
+prove_4w: depth 8
+
+[engines]
+bmc: smtbmc z3
+prove: smtbmc z3
+prove_2w: abc pdr
+prove_4w: abc pdr
+
+[script]
+bmc: read_slang -D FORMAL -D KZ_CFG_2W --top kz_iq -G N=4 -G P=2 kz_pkg.sv kz_iq.sv
+prove: read_slang -D FORMAL -D KZ_CFG_2W --top kz_iq -G N=4 -G P=2 kz_pkg.sv kz_iq.sv
+prove_2w: read_slang -D FORMAL -D KZ_CFG_2W --top kz_iq -G N=16 -G P=2 kz_pkg.sv kz_iq.sv
+prove_4w: read_slang -D FORMAL -D KZ_CFG_4W --top kz_iq -G N=32 -G P=3 kz_pkg.sv kz_iq.sv
+prep -top kz_iq
+
+[files]
+../../rtl/kz_pkg.sv
+../../rtl/kz_iq.sv

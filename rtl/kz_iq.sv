@@ -108,4 +108,45 @@ module kz_iq
       end
     end
   end
+`ifdef FORMAL
+  // ---------------------------------------------------------------- formal (formal/iq)
+  logic f_past = 1'b0;
+  logic [$clog2(N):0] f_nv, f_nv_q;
+  int   f_ne, f_ni, f_ne_q, f_ni_q;
+  logic f_flush_q, f_rst_q;
+  always_comb begin
+    f_nv = ($clog2(N)+1)'(N) - free_cnt;
+    f_ne = 0; f_ni = 0;
+    for (int k = 0; k < DEC_W; k++) if (enq_valid[k]) f_ne++;
+    for (int p = 0; p < P; p++) if (sel[p] >= 0) f_ni++;
+    if (!f_past) assume (!rst_n);   // reset in the first cycle
+    // environment: dispatch never sends more than there is room for
+    assume (f_ne <= int'(free_cnt));
+    if (rst_n) begin
+      for (int p = 0; p < P; p++) begin
+        if (sel[p] >= 0) begin
+          // P2: only a valid, ready entry of an allowed FU on an enabled port
+          assert (v[sel[p]] && (&rdy[sel[p]]) && port_fu_ok[p][u[sel[p]].fu] && port_en[p]);
+          // P4: oldest first among the entries this port could take
+          for (int i = 0; i < N; i++) begin
+            logic other;
+            other = 1'b0;
+            for (int q = 0; q < p; q++) if (sel[q] == i) other = 1'b1;
+            if (v[i] && (&rdy[i]) && port_fu_ok[p][u[i].fu] && !other)
+              assert (ROB_W'(u[sel[p]].rob_idx - rob_head) <= ROB_W'(u[i].rob_idx - rob_head));
+          end
+        end
+        // P1: no entry on two ports
+        for (int q = p + 1; q < P; q++) assert (!(sel[p] >= 0 && sel[p] == sel[q]));
+      end
+    end
+  end
+  always_ff @(posedge clk) begin
+    f_past <= 1'b1; f_nv_q <= f_nv; f_ne_q <= f_ne; f_ni_q <= f_ni; f_flush_q <= flush; f_rst_q <= rst_n;
+  end
+  // P3: entries are conserved: valid' = valid - issued + enqueued
+  always_comb
+    if (f_past && f_rst_q && rst_n && !f_flush_q)
+      assert (int'(f_nv) == int'(f_nv_q) - f_ni_q + f_ne_q);
+`endif
 endmodule

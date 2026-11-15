@@ -6,3 +6,5 @@ tools/bp_ref/bp_ref
 sw/linux/init
 tools/src/
 tools/install/
+formal/*/*_bmc/
+formal/*/*_prove*/
