@@ -299,6 +299,7 @@ module kz_lsu
     end
   end
   assign a_go = av && !a_stall;
+  logic        m_have_now;   // M-stage load has its data this cycle (declared early: used in the stats below)
 
   assign ptw_req.valid = av && a_need_ptw && !flush;
 
@@ -396,7 +397,7 @@ module kz_lsu
   logic [63:0] m_res;
   logic        m_sc_ok;
   logic [63:0] amo_old, amo_new;
-  logic        m_pa_ok, m_rsp, m_full, m_have_now, m_new_trk;
+  logic        m_pa_ok, m_rsp, m_full, m_new_trk;
   logic [63:0] m_cfd, m_hv;
   logic [7:0]  m_cfm;
   always_comb begin

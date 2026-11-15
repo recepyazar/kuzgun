@@ -128,7 +128,7 @@ module kz_tage_sc_l #(
   // --------------------------------------------------------------------------
   // Flop storage
   // --------------------------------------------------------------------------
-  logic        tu   [NT][TE];           // useful bit
+  // (the useful bits are SRAM arrays, see g_u below)
   // use-alt-on-newly-allocated counters, indexed by provider group and the
   // confidence of the alternate prediction (as in the reference)
   logic signed [4:0] use_alt [8];
@@ -422,6 +422,31 @@ module kz_tage_sc_l #(
       .wdata(init_v ? TEW'(3'd4) : tw_d[i])
     );
   end
+  // Useful bits: one 1-bit array per table, read only for updates (same
+  // cycle and address as the update re-read, data in the U stage).  The
+  // global u reset is a sweep that clears one row of every table per cycle
+  // (paused while a U-stage write uses the port); during the sweep the rows
+  // not yet cleared read as 0, so the reset takes effect at once.
+  logic            uw_we [NT];        // U-stage useful-bit write (provider only)
+  logic            uw_d;
+  logic            u_q   [NT];        // array data, U stage
+  logic            ucl_v;             // reset sweep in progress
+  logic [LOGT-1:0] ucl_a;             // next row to clear
+  logic            ucl_go;            // the sweep clears row ucl_a this cycle
+  logic            uw_any;
+  always_comb begin
+    uw_any = 1'b0;
+    for (int i = 0; i < NT; i++) uw_any |= uw_we[i];
+  end
+  assign ucl_go = ucl_v && !uw_any && !init_v;
+  for (genvar i = 0; i < NT; i++) begin : g_u
+    kz_sram_dp #(.DEPTH(TE), .WIDTH(1)) u_arr (
+      .clk, .re(u_rd), .raddr(ue_n.idx[i]), .rdata(u_q[i]),
+      .we(init_v || uw_we[i] || ucl_go),
+      .waddr(init_v ? LOGT'(iw) : (uw_we[i] ? u_e.idx[i] : ucl_a)),
+      .wdata(!init_v && uw_we[i] && uw_d), .wmask(1'b1)
+    );
+  end
   kz_sram_2r1w #(.DEPTH(BROWS), .WIDTH(8)) u_bim (
     .clk, .rea, .raddra(ra_uq ? ue_n.bidx[LOGB-1:2] : r_bidx[LOGB-1:2]), .rdataa(b_q),
     .reb, .raddrb(ue_n.bidx[LOGB-1:2]), .rdatab(b_qb),
@@ -476,6 +501,14 @@ module kz_tage_sc_l #(
   logic               fl_we [NL];
   logic [LOGL_SC-1:0] fl_a  [NL];
   logic [PW-1:0]      fl_d  [NL];
+  logic               fu_we [NT];
+  logic [LOGT-1:0]    fu_a  [NT];
+  logic               fu_d;
+  logic [NT-1:0]      tu_e;            // useful bits of the U-stage entry
+  always_comb
+    for (int i = 0; i < NT; i++)
+      tu_e[i] = (fu_we[i] && fu_a[i] == u_e.idx[i]) ? fu_d :
+                (ucl_v && u_e.idx[i] >= ucl_a)        ? 1'b0 : u_q[i];
 
   // per-port table words: [0] prediction, [1] update
   logic [TEW-1:0]     tq [2][NT];
@@ -719,7 +752,7 @@ module kz_tage_sc_l #(
       for (int i = 0; i < NT; i++) begin
         if (i >= i0 && al_na < 2) begin
           if (skip) skip = 1'b0;
-          else if (!tu[i][u_e.idx[i]]) begin
+          else if (!tu_e[i]) begin
             logic [2:0] oc;
             oc = tq[1][i][2:0];
             if (oc >= 3'd2 && oc <= 3'd5) begin
@@ -748,7 +781,7 @@ module kz_tage_sc_l #(
       if (u_v) begin
         if (i == pv) begin
           c = ctr_upd3(c, u_taken); tw_we[i] = 1'b1;
-        end else if (i == av && pv >= 0 && !tu[pv][u_e.idx[pv]]) begin
+        end else if (i == av && pv >= 0 && !tu_e[4'(pv)]) begin
           c = ctr_upd3(c, u_taken); tw_we[i] = 1'b1;
         end
         if (al_new[i]) begin
@@ -760,7 +793,7 @@ module kz_tage_sc_l #(
       tw_d[i] = {tg, c};
     end
     // bimodal: no provider, or the provider's u bit is clear and there is no alt
-    if (u_v && (pv < 0 || (!tu[pv][u_e.idx[pv]] && av < 0))) begin
+    if (u_v && (pv < 0 || (!tu_e[4'(pv)] && av < 0))) begin
       bw_we = 1'b1;
       bw_d[2*u_e.bidx[1:0] +: 2] = ctr_upd2(lk_bim[1], u_taken);
     end
@@ -775,7 +808,11 @@ module kz_tage_sc_l #(
     end
     for (int i = 0; i < NP; i++) begin pw_d[i] = sc_upd(pq[1][i], u_taken); pw_we[i] = cu_sc_upd; end
     for (int i = 0; i < NL; i++) begin lw_d[i] = sc_upd(lq[1][i], u_taken); lw_we[i] = cu_sc_upd; end
+    // useful bit of the provider (alternate disagreed)
+    uw_d = (lk_provpred[1] == u_taken);
+    for (int i = 0; i < NT; i++) uw_we[i] = u_v && pv >= 0 && i == pv && (lk_provpred[1] != lk_altpred[1]);
     if (init_v) begin
+      for (int i = 0; i < NT; i++) uw_we[i] = 1'b0;
       for (int i = 0; i < NT; i++) tw_we[i] = 1'b0;
       bw_we = 1'b0;
       for (int i = 0; i < NG; i++) gw_we[i] = 1'b0;
@@ -789,8 +826,9 @@ module kz_tage_sc_l #(
   // --------------------------------------------------------------------------
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      for (int i = 0; i < NT; i++) for (int j = 0; j < TE; j++) tu[i][j] <= 1'b0;
       for (int j = 0; j < 8; j++) use_alt[j] <= '0;
+      ucl_v <= 1'b0; ucl_a <= '0; fu_d <= 1'b0;
+      for (int i = 0; i < NT; i++) begin fu_we[i] <= 1'b0; fu_a[i] <= '0; end
       // Initial SC state as in the reference: the bias tables start out
       // agreeing with the TAGE/loop prediction (index bit 0), so the SC only
       // overrides once it has learnt something.
@@ -861,6 +899,12 @@ module kz_tage_sc_l #(
       for (int i = 0; i < NG; i++) begin fg_we[i] <= gw_we[i]; fg_a[i] <= u_e.gi[i][LOGG_SC-1:1]; fg_d[i] <= gw_d[i]; end
       for (int i = 0; i < NP; i++) begin fp_we[i] <= pw_we[i]; fp_a[i] <= u_e.pi[i][LOGP_SC-1:0]; fp_d[i] <= pw_d[i]; end
       for (int i = 0; i < NL; i++) begin fl_we[i] <= lw_we[i]; fl_a[i] <= u_e.li[i][LOGL_SC-1:0]; fl_d[i] <= lw_d[i]; end
+      for (int i = 0; i < NT; i++) begin fu_we[i] <= uw_we[i]; fu_a[i] <= u_e.idx[i]; end
+      fu_d <= uw_d;
+      if (ucl_go) begin
+        ucl_a <= ucl_a + 1'b1;
+        if (ucl_a == LOGT'(TE - 1)) ucl_v <= 1'b0;
+      end
 
       // ================= speculative history =================
       flush_d <= flush;
@@ -934,8 +978,7 @@ module kz_tage_sc_l #(
             if (lk_altpred[1] == u_taken) use_alt[lk_uai[1]] <= (use_alt[lk_uai[1]] == 5'sd15)  ? use_alt[lk_uai[1]] : use_alt[lk_uai[1]] + 5'sd1;
             else                          use_alt[lk_uai[1]] <= (use_alt[lk_uai[1]] == -5'sd16) ? use_alt[lk_uai[1]] : use_alt[lk_uai[1]] - 5'sd1;
           end
-          if (lk_provpred[1] != lk_altpred[1])
-            tu[pv][u_e.idx[pv]] <= (lk_provpred[1] == u_taken);      // 1-bit useful
+          // (1-bit useful: written through uw_we / uw_d)
         end
         if (cu_alloc) begin
           int t;
@@ -943,7 +986,8 @@ module kz_tage_sc_l #(
           if (t < 0) t = 0;
           if (t >= 1024) begin
             t = 0;
-            for (int i = 0; i < NT; i++) for (int j = 0; j < TE; j++) tu[i][j] <= 1'b0;
+            ucl_v <= 1'b1; ucl_a <= '0;           // global u reset (sweep)
+            for (int i = 0; i < NT; i++) fu_we[i] <= 1'b0;
           end
           tick <= 11'(t);
         end

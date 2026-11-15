@@ -321,10 +321,10 @@ module kz_dcache
   logic          st_lost;              // stores are urgent: they go before R-stage load reads
   logic [3:0]    st_wait;              // cycles the current store has waited
   logic          pf_can;               // prefetch presence check possible
-  assign st_can_w = st.valid && !st_blocked && st_wc;
-  assign st_can_t = st.valid && !st_blocked && r2_op != R_ST && !st_mw && !st_wc;
   logic          st_mw, pf_mw;     // store / prefetch line already has an MSHR
   logic [MW-1:0] st_mwi, pf_mwi;
+  assign st_can_w = st.valid && !st_blocked && st_wc;
+  assign st_can_t = st.valid && !st_blocked && r2_op != R_ST && !st_mw && !st_wc;
   always_comb begin
     st_mw = mshr_match(st_l, st_mwi);
     pf_mw = mshr_match(pf_line, pf_mwi);

@@ -87,18 +87,21 @@ module kz_iq
       // issue
       for (int p = 0; p < P; p++) if (sel[p] >= 0) v[sel[p]] <= 1'b0;
       // enqueue into free slots
+      // (lane k takes the lowest free slot not taken by a lower lane; bounded
+      // loops only, so synthesis front ends can unroll it)
       begin
-        int k;
-        k = 0;
-        for (int i = 0; i < N; i++) begin
-          if (!v[i] && k < DEC_W) begin
-            // find next enqueue slot
-            while (k < DEC_W && !enq_valid[k]) k++;
-            if (k < DEC_W) begin
+        logic [N-1:0] taken;
+        logic         found;
+        taken = '0;
+        for (int k = 0; k < DEC_W; k++) begin
+          found = 1'b0;
+          for (int i = 0; i < N; i++) begin
+            if (enq_valid[k] && !found && !v[i] && !taken[i]) begin
               v[i]   <= 1'b1;
               u[i]   <= enq_uop[k];
               rdy[i] <= enq_rdy[k];
-              k++;
+              taken[i] = 1'b1;
+              found    = 1'b1;
             end
           end
         end

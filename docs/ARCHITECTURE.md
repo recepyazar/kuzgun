@@ -254,9 +254,9 @@ the branch saw at prediction time.
 The TAGE tagged tables (`{tag, ctr}`), the bimodal table (four counters per
 word), the nine SC GEHL tables and the ITTAGE tables (`{tag, target, ctr}`)
 are SRAMs with two read ports and one write port (`kz_sram_2r1w`, two 1R1W
-copies sharing the write).  Useful bits (flash-cleared by the TAGE u reset),
-the small SC bias / threshold tables, the loop predictor and the histories
-stay in flops.  The arrays are initialised one row per cycle while reset is
+copies sharing the write).  The TAGE useful bits are one 1R1W array per
+table, read only for updates (see *Update*).  The small SC bias / threshold
+tables, the loop predictor and the histories stay in flops.  The arrays are initialised one row per cycle while reset is
 held (the testbench holds reset for 4096 cycles).
 
 * **Prediction (port A).**  Decode names, one cycle ahead, the control-flow
@@ -274,8 +274,14 @@ held (the testbench holds reset for 4096 cycles).
 * **Update (port B).**  At commit the indices and tags are computed from
   the committed history and the tables are read; the next cycle (U stage)
   computes the reference update and writes the changed words, forwarding
-  its writes to a back-to-back update of the same rows.  Flop-side training
-  (u bits, use-alt, SC bias / thresholds, loop predictor) happens in U too.
+  its writes to a back-to-back update of the same rows.  The useful bits
+  are read in the same cycle and at the same index as the update read (with
+  the same forwarding) and the provider's bit is written in U.  The global
+  u reset clears one row of all twelve useful arrays per cycle, pausing in
+  cycles with a U-stage useful write; while this sweep runs, rows not yet
+  cleared read as 0, so the reset takes effect at once (a useful bit set in
+  such a row during the sweep is lost).  Flop-side training (use-alt, SC
+  bias / thresholds, loop predictor) happens in U too.
 * `+bp-1rd` gives both reads to port A (a single-copy 1R1W array):
   committed branches wait in an 8-entry queue for a read cycle that decode
   does not need (or take it when the queue is half full) and the queue
@@ -317,6 +323,7 @@ flash clear stay in flops next to it.
 | L2 data | 4096 x 512 | 1RW | P2 read or write |
 | TAGE tagged tables (12) | 2048 x 17 each | 2R1W | predict read, update read, update write |
 | TAGE bimodal | 2048 x 8 (4 counters) | 2R1W | same |
+| TAGE useful bits (12) | 2048 x 1 each | 1R1W | update read, update write or reset sweep |
 | SC GEHL tables (9) | 512..1024 x 6 or 12 | 2R1W | same |
 | ITTAGE tables (4) | 256 x 77 each | 2R1W | same |
 

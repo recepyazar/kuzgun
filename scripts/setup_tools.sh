@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Build the project-local simulation tools into tools/install:
-#   Verilator (pinned to the version the RTL was tested with) and Spike.
+#   Verilator (pinned to the version the RTL was tested with), Spike and
+#   Yosys (>= 0.67 has the slang SystemVerilog frontend built in).
 # The Makefile and scripts pick them up from there before $PATH.
-# usage: scripts/setup_tools.sh [verilator|spike ...]   (default: both)
+# usage: scripts/setup_tools.sh [verilator|spike|yosys ...]   (default: all)
 # env: JOBS (default nproc)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,6 +15,8 @@ VERILATOR_REPO=https://github.com/verilator/verilator
 VERILATOR_REV=v5.028
 SPIKE_REPO=https://github.com/riscv-software-src/riscv-isa-sim
 SPIKE_REV=93a10ae685ac85bd3d8a62054f8f180a4f76fc82
+YOSYS_REPO=https://github.com/YosysHQ/yosys
+YOSYS_REV=v0.69
 
 fetch() {  # <repo> <rev> <dir>
   if [ ! -d "$3/.git" ]; then git clone --quiet "$1" "$3"; fi
@@ -40,8 +43,18 @@ build_spike() {
   make install
 }
 
+build_yosys() {
+  fetch "$YOSYS_REPO" "$YOSYS_REV" "$SRC/yosys"
+  cd "$SRC/yosys"
+  git submodule update --quiet --init --recursive
+  cmake -B build . -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DYOSYS_ENABLE_UNIT_TESTS=OFF
+  cmake --build build --parallel "$JOBS"
+  cmake --install build --strip
+}
+
 mkdir -p "$SRC" "$PREFIX"
-for t in "${@:-verilator spike}"; do
+for t in "${@:-verilator spike yosys}"; do
   for x in $t; do "build_$x"; done
 done
 echo "installed in $PREFIX/bin:"
