@@ -30,15 +30,16 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the microarchitecture and
 ### Correctness (all three configurations)
 | Suite | Result |
 |---|---|
-| riscv-tests rv64ui/um/ua/uf/ud/uc/uzba/uzbb/uzbs/mi/si, physical + virtual (302 tests) | 299 commit-for-commit identical to Spike; 3 benign differences (`marchid`=0 vs Spike's 5; a spurious SC failure in Spike in `lrsc` p/v) |
+| riscv-tests rv64ui/um/ua/uf/ud/uc/uzba/uzbb/uzbs/mi/si, physical + virtual (323 tests) | 318 commit-for-commit identical to Spike; 5 benign differences (`marchid`=0 vs Spike's 5; a spurious SC failure in Spike in `lrsc` p/v; `misa` is read-only, Spike lets `ma_fetch` clear C; no PMP, `pmpaddr` needs one) |
+| riscv-arch-test 3.10.0, rv64i_m I/M/A/C/F/D/B/Zifencei/privilege (221 tests, `scripts/build_arch_tests.py`) | all 221 commit-for-commit identical to Spike, signatures included |
 | riscv-tests benchmarks + CoreMark | all pass (CoreMark CRCs match the reference values; CoreMark's own "Errors detected" line only reflects its ≥10 s rule for official runs) |
 | riscv-tests benchmarks + CoreMark (`rv64gc` and `rv64gc_zba_zbb_zbs` builds) and the memory microbenchmarks | all pass; commit logs identical to Spike from the first to the last instruction (run with `+cosim-counters`) |
-| ISA tests with every optional feature switched off (`+no-l2 +no-nb +no-pf +no-inb +no-ldwake +bp-1rd`) | same 299 / 302 result |
+| ISA tests with every optional feature switched off (`+no-l2 +no-nb +no-pf +no-inb +no-ldwake +bp-1rd`) | same result (measured on the earlier 302-test set) |
 | OpenSBI 1.5.1 + Linux 6.6 (`CONFIG_RISCV_ISA_ZBB=y`) | boots to user space `/init`, powers off via SBI SRST; `/proc/cpuinfo` shows `zba_zbb_zbs` and the kernel's Zbb string routines run on the core |
 
-`ma_data` traps on misaligned accesses exactly like Spike does without
-misaligned support; some `-v-` tests built with clang fail identically on
-Spike and on Kuzgun (test-environment issue, not a core issue).
+`ma_data` (p/v) traps on misaligned accesses exactly like Spike does
+without misaligned support (both report a failure; counted as `spike-fail`
+by `cosim_all.sh`).  `rv64mi-p-breakpoint` is not built (debug triggers).
 
 ### Performance (IPC, default memory system: 100-cycle DRAM, L2, non-blocking I$ and D$, prefetchers)
 | Benchmark | 1W | 2W | 4W |
