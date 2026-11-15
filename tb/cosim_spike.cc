@@ -42,12 +42,20 @@ struct Mem : simif_t {
     if (a >= brom_base && a < brom_base + brom.size()) return &brom[a - brom_base];
     return nullptr;
   }
-  bool mmio_load(reg_t, size_t len, uint8_t *b) override {
+  // Kuzgun's device regions (rtl/kz_pkg.sv is_io); anything else outside
+  // DRAM / boot ROM is an access fault, as on Kuzgun
+  static bool is_io(reg_t a) {
+    return (a >= 0x02000000 && a < 0x020c0000) || (a >= 0x0c000000 && a < 0x10000000) ||
+           (a >= 0x10000000 && a < 0x10001000) || (a >= 0x00100000 && a < 0x00101000);
+  }
+  bool mmio_fetch(reg_t, size_t, uint8_t *) override { return false; }
+  bool mmio_load(reg_t a, size_t len, uint8_t *b) override {
+    if (!is_io(a)) return false;
     memset(b, 0, len);
     mmio_read = true;
     return true;
   }
-  bool mmio_store(reg_t, size_t, const uint8_t *) override { return true; }
+  bool mmio_store(reg_t a, size_t, const uint8_t *) override { return is_io(a); }
   void proc_reset(unsigned) override {}
   const cfg_t &get_cfg() const override { return cfg; }
   const std::map<size_t, processor_t *> &get_harts() const override { return harts; }
