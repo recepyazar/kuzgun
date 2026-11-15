@@ -24,43 +24,163 @@ package kz_pkg;
   localparam int VLEN      = 39;          // Sv39 virtual address bits
   localparam int PLEN      = 56;          // physical address bits
 
+  // preset values (P_*), see the knob list below
 `ifdef KZ_CFG_1W
-  localparam int FETCH_BYTES = 8;
-  localparam int DEC_W       = 1;
-  localparam int COMMIT_W    = 1;
-  localparam int INT_PORTS   = 1;
-  localparam int NUM_PREG    = 96;
-  localparam int ROB_SIZE    = 32;
-  localparam int IQ_INT      = 8;
-  localparam int IQ_FP       = 8;
-  localparam int MEMQ_SIZE   = 8;
-  localparam int STQ_SIZE    = 8;
-  localparam int FQ_SIZE     = 8;
+  localparam int P_FETCH_BYTES = 8;
+  localparam int P_DEC_W       = 1;
+  localparam int P_COMMIT_W    = 1;
+  localparam int P_INT_PORTS   = 1;
+  localparam int P_NUM_PREG    = 96;
+  localparam int P_ROB_SIZE    = 32;
+  localparam int P_IQ_INT      = 8;
+  localparam int P_IQ_FP       = 8;
+  localparam int P_MEMQ_SIZE   = 8;
+  localparam int P_STQ_SIZE    = 8;
+  localparam int P_FQ_SIZE     = 8;
 `elsif KZ_CFG_4W
-  localparam int FETCH_BYTES = 16;
-  localparam int DEC_W       = 4;
-  localparam int COMMIT_W    = 4;
-  localparam int INT_PORTS   = 3;
-  localparam int NUM_PREG    = 192;
-  localparam int ROB_SIZE    = 128;
-  localparam int IQ_INT      = 32;
-  localparam int IQ_FP       = 16;
-  localparam int MEMQ_SIZE   = 32;
-  localparam int STQ_SIZE    = 32;
-  localparam int FQ_SIZE     = 32;
+  localparam int P_FETCH_BYTES = 16;
+  localparam int P_DEC_W       = 4;
+  localparam int P_COMMIT_W    = 4;
+  localparam int P_INT_PORTS   = 3;
+  localparam int P_NUM_PREG    = 192;
+  localparam int P_ROB_SIZE    = 128;
+  localparam int P_IQ_INT      = 32;
+  localparam int P_IQ_FP       = 16;
+  localparam int P_MEMQ_SIZE   = 32;
+  localparam int P_STQ_SIZE    = 32;
+  localparam int P_FQ_SIZE     = 32;
 `else
-  localparam int FETCH_BYTES = 8;
-  localparam int DEC_W       = 2;
-  localparam int COMMIT_W    = 2;
-  localparam int INT_PORTS   = 2;
-  localparam int NUM_PREG    = 128;
-  localparam int ROB_SIZE    = 64;
-  localparam int IQ_INT      = 16;
-  localparam int IQ_FP       = 12;
-  localparam int MEMQ_SIZE   = 16;
-  localparam int STQ_SIZE    = 16;
-  localparam int FQ_SIZE     = 16;
+  localparam int P_FETCH_BYTES = 8;
+  localparam int P_DEC_W       = 2;
+  localparam int P_COMMIT_W    = 2;
+  localparam int P_INT_PORTS   = 2;
+  localparam int P_NUM_PREG    = 128;
+  localparam int P_ROB_SIZE    = 64;
+  localparam int P_IQ_INT      = 16;
+  localparam int P_IQ_FP       = 12;
+  localparam int P_MEMQ_SIZE   = 16;
+  localparam int P_STQ_SIZE    = 16;
+  localparam int P_FQ_SIZE     = 16;
 `endif
+  localparam int P_BP_DIR      = 0;
+  localparam int P_HAS_ITTAGE  = 1;
+  localparam int P_RAS_N       = 16;
+  localparam int P_BTB_ENTRIES = 512;
+  localparam int P_TAGE_NT     = 12;
+  localparam int P_TAGE_LOGT   = 11;
+  localparam int P_TAGE_LOGB   = 13;
+
+  // --------------------------------------------------------------------------
+  // Knobs: each preset value can be overridden with +define+KZ_<NAME>=<value>
+  // (Makefile: make sim DEFS="-DKZ_ROB_SIZE=16 -DKZ_BP_DIR=2").
+  //   BP_DIR       direction predictor: 0 TAGE-SC-L, 1 bimodal, 2 static
+  //                (backward taken, forward not taken)
+  //   HAS_ITTAGE   indirect target predictor (0: BTB target / fall-through)
+  //   RAS_N        return address stack entries (0: none)
+  //   BTB_ENTRIES  fetch BTB entries (0: none, fetch is sequential and
+  //                decode / execute redirect)
+  //   TAGE_NT / TAGE_LOGT / TAGE_LOGB  tagged tables, log2 entries per
+  //                tagged table, log2 bimodal entries (BP_DIR 0; LOGB also
+  //                sizes the bimodal predictor of BP_DIR 1)
+  // --------------------------------------------------------------------------
+`ifdef KZ_FETCH_BYTES
+  localparam int FETCH_BYTES = `KZ_FETCH_BYTES;
+`else
+  localparam int FETCH_BYTES = P_FETCH_BYTES;
+`endif
+`ifdef KZ_DEC_W
+  localparam int DEC_W = `KZ_DEC_W;
+`else
+  localparam int DEC_W = P_DEC_W;
+`endif
+`ifdef KZ_COMMIT_W
+  localparam int COMMIT_W = `KZ_COMMIT_W;
+`else
+  localparam int COMMIT_W = P_COMMIT_W;
+`endif
+`ifdef KZ_INT_PORTS
+  localparam int INT_PORTS = `KZ_INT_PORTS;
+`else
+  localparam int INT_PORTS = P_INT_PORTS;
+`endif
+`ifdef KZ_NUM_PREG
+  localparam int NUM_PREG = `KZ_NUM_PREG;
+`else
+  localparam int NUM_PREG = P_NUM_PREG;
+`endif
+`ifdef KZ_ROB_SIZE
+  localparam int ROB_SIZE = `KZ_ROB_SIZE;
+`else
+  localparam int ROB_SIZE = P_ROB_SIZE;
+`endif
+`ifdef KZ_IQ_INT
+  localparam int IQ_INT = `KZ_IQ_INT;
+`else
+  localparam int IQ_INT = P_IQ_INT;
+`endif
+`ifdef KZ_IQ_FP
+  localparam int IQ_FP = `KZ_IQ_FP;
+`else
+  localparam int IQ_FP = P_IQ_FP;
+`endif
+`ifdef KZ_MEMQ_SIZE
+  localparam int MEMQ_SIZE = `KZ_MEMQ_SIZE;
+`else
+  localparam int MEMQ_SIZE = P_MEMQ_SIZE;
+`endif
+`ifdef KZ_STQ_SIZE
+  localparam int STQ_SIZE = `KZ_STQ_SIZE;
+`else
+  localparam int STQ_SIZE = P_STQ_SIZE;
+`endif
+`ifdef KZ_FQ_SIZE
+  localparam int FQ_SIZE = `KZ_FQ_SIZE;
+`else
+  localparam int FQ_SIZE = P_FQ_SIZE;
+`endif
+`ifdef KZ_BP_DIR
+  localparam int BP_DIR = `KZ_BP_DIR;
+`else
+  localparam int BP_DIR = P_BP_DIR;
+`endif
+`ifdef KZ_HAS_ITTAGE
+  localparam int HAS_ITTAGE = `KZ_HAS_ITTAGE;
+`else
+  localparam int HAS_ITTAGE = P_HAS_ITTAGE;
+`endif
+`ifdef KZ_RAS_N
+  localparam int RAS_N = `KZ_RAS_N;
+`else
+  localparam int RAS_N = P_RAS_N;
+`endif
+`ifdef KZ_BTB_ENTRIES
+  localparam int BTB_ENTRIES = `KZ_BTB_ENTRIES;
+`else
+  localparam int BTB_ENTRIES = P_BTB_ENTRIES;
+`endif
+`ifdef KZ_TAGE_NT
+  localparam int TAGE_NT = `KZ_TAGE_NT;
+`else
+  localparam int TAGE_NT = P_TAGE_NT;
+`endif
+`ifdef KZ_TAGE_LOGT
+  localparam int TAGE_LOGT = `KZ_TAGE_LOGT;
+`else
+  localparam int TAGE_LOGT = P_TAGE_LOGT;
+`endif
+`ifdef KZ_TAGE_LOGB
+  localparam int TAGE_LOGB = `KZ_TAGE_LOGB;
+`else
+  localparam int TAGE_LOGB = P_TAGE_LOGB;
+`endif
+
+  // knob ranges
+  localparam int BIM_LOGB = 10;      // bimodal predictor (BP_DIR 1): 1024 counters
+  // synthesis/simulation fail at elaboration if a knob is out of range
+  typedef logic [(BP_DIR >= 0 && BP_DIR <= 2) ? 0 : -1 : 0] chk_bp_dir_t;
+  typedef logic [(RAS_N == 0 || (RAS_N >= 2 && (RAS_N & (RAS_N - 1)) == 0)) ? 0 : -1 : 0] chk_ras_n_t;
+  typedef logic [(BTB_ENTRIES == 0 || (BTB_ENTRIES >= 4 && (BTB_ENTRIES & (BTB_ENTRIES - 1)) == 0)) ? 0 : -1 : 0] chk_btb_t;
+  typedef logic [(TAGE_NT >= 1 && TAGE_NT <= 12) ? 0 : -1 : 0] chk_tage_nt_t;
 
   localparam int FETCH_SLOTS = FETCH_BYTES / 2;   // halfword slots per fetch block
   localparam int FSLOT_W     = $clog2(FETCH_SLOTS);
@@ -520,6 +640,8 @@ package kz_pkg;
     logic csr_flush_all; // flush the pipeline on every CSR write (+csr-flush-all)
     logic ldwake_off;    // wake load consumers at write-back only (+no-ldwake)
     logic bp_1rd;        // predictor arrays: one read port shared by prediction and update (+bp-1rd)
+    logic bp_static;     // static prediction: branches backward taken / forward not taken,
+                         // no indirect predictor (+bp-static)
   } mem_cfg_t;
 
   // Uncached IO port (dword-aligned address, byte lanes)

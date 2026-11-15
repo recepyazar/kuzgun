@@ -22,6 +22,7 @@ virtual memory and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.
   vendored in `third_party/cvfpu`
 * Verified commit-for-commit against Spike on riscv-tests
 
+Every structure and predictor is a build knob (`make sim CFG=2W DEFS="-DKZ_BP_DIR=2 -DKZ_BTB_ENTRIES=0"`, see *Configuration* in docs/ARCHITECTURE.md).
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the microarchitecture and
 [docs/PIPELINE.md](docs/PIPELINE.md) for a block diagram and cycle-by-cycle stage chart.
 
@@ -354,6 +355,7 @@ scripts/regress.sh 2W
 +no-inb +no-ipf      blocking I$ (one fill, no I-prefetch) / no I-prefetch
 +no-ldwake           wake load consumers at writeback only (no early wakeup)
 +bp-1rd              predictor arrays with one read port shared by prediction and update
++bp-static           static branch prediction (backward taken) and no indirect predictor
 +cosim-counters      cycle/mcycle read as instret (Spike behaviour) for co-simulation
 +uart-ts             prefix every UART output line with the current cycle
 +csr-flush-all       flush the pipeline on every CSR write (original behaviour)

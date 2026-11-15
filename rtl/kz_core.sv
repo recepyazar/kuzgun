@@ -94,7 +94,7 @@ module kz_core
     .flush(flush), .bk_redirect(bk_redirect.valid),
     .dec_redirect,
     .btb_upd(d_btb_upd),
-    .bp_commit, .bp_ready, .fq_in_v, .fq_in, .bp_1rd(mem_cfg.bp_1rd),
+    .bp_commit, .bp_ready, .fq_in_v, .fq_in, .bp_1rd(mem_cfg.bp_1rd), .bp_static(mem_cfg.bp_static),
     .dr_valid, .dr_uop, .rn_accept,
     .pred_src
   );

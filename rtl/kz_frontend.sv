@@ -33,9 +33,7 @@
 // ============================================================================
 module kz_frontend
   import kz_pkg::*;
-#(
-  parameter int BTB_ENTRIES = 512
-) (
+(
   input  logic          clk,
   input  logic          rst_n,
   input  mem_cfg_t      mem_cfg,
@@ -176,7 +174,10 @@ module kz_frontend
   // BTB: 2-way set-associative, indexed by fetch block.  Each way holds one
   // branch (slot = halfword offset) so two branches of one block coexist.
   // --------------------------------------------------------------------------
-  localparam int BSETS = BTB_ENTRIES / BTB_WAYS;
+  // BTB_ENTRIES = 0: no BTB (a two-set dummy that is never written and
+  // never hits, so synthesis removes it); fetch then runs sequentially
+  localparam bit BTB_ON = BTB_ENTRIES > 0;
+  localparam int BSETS = BTB_ON ? BTB_ENTRIES / BTB_WAYS : 2;
   localparam int BW = $clog2(BSETS);
   typedef struct packed {
     logic [19:0]        tag;
@@ -226,7 +227,7 @@ module kz_frontend
     for (int k = 0; k < FETCH_SLOTS; k++) begin s_hit[k] = 1'b0; s_way[k] = '0; s_tgt[k] = '0; end
     for (int w = 0; w < BTB_WAYS; w++) begin
       logic eh, tk;
-      eh = btb_v[bi][w] && (be[w].tag == btb_tg(fpc)) && (be[w].slot >= slot_of(fpc));
+      eh = BTB_ON && btb_v[bi][w] && (be[w].tag == btb_tg(fpc)) && (be[w].slot >= slot_of(fpc));
       tk = eh && (!btb_cond[bi][w] || btb_ctr[bi][w][1]);
       if (tk && (!b_taken || be[w].slot < b_slot)) begin
         b_taken = 1'b1; b_slot = be[w].slot; b_tgt = be[w].tgt;
@@ -508,7 +509,7 @@ module kz_frontend
       uw = BTB_WAY_W'(btb_lru[ui]);
       for (int w = BTB_WAYS - 1; w >= 0; w--) if (!btb_v[ui][w]) uw = BTB_WAY_W'(w);
     end
-    bw_we  = btb_upd.valid && btb_upd.taken && (!btb_upd.hit || !btb_upd.same_tgt || !btb_v[ui][uw]);
+    bw_we  = BTB_ON && btb_upd.valid && btb_upd.taken && (!btb_upd.hit || !btb_upd.same_tgt || !btb_v[ui][uw]);
     bw_idx = ui;
     bw_way = uw;
     bw_e   = '{tag: btb_tg(btb_upd.pc), slot: slot_of(btb_upd.pc), tgt: btb_upd.target};
@@ -654,7 +655,7 @@ module kz_frontend
       end
 
       // ---------------- BTB update (flop state) ----------------
-      if (btb_upd.valid) begin
+      if (BTB_ON && btb_upd.valid) begin
         if (btb_upd.taken) begin
           btb_v[ui][uw]    <= 1'b1;
           btb_cond[ui][uw] <= btb_upd.cond;

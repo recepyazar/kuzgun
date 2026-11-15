@@ -5,6 +5,10 @@ VERILATOR ?= $(if $(wildcard $(TOOLS_BIN)/verilator),$(TOOLS_BIN)/verilator,veri
 BUILD     ?= build
 # Core configuration preset: 1W, 2W (default) or 4W (see rtl/kz_pkg.sv)
 CFG       ?= 2W
+# Knob overrides (rtl/kz_pkg.sv), e.g. DEFS="-DKZ_BP_DIR=2 -DKZ_BTB_ENTRIES=0".
+# A variant gets its own build directory obj_<CFG>_<hash of DEFS>.
+DEFS      ?=
+CFG_TAG   := $(CFG)$(if $(strip $(DEFS)),_$(shell printf '%s' '$(strip $(DEFS))' | md5sum | cut -c1-8))
 FPU       := third_party/cvfpu
 
 FPU_SRCS := \
@@ -32,7 +36,7 @@ FPU_SRCS := \
   $(FPU)/src/fpnew_top.sv
 
 RTL_SRCS := \
-  rtl/kz_pkg.sv rtl/kz_sram.sv rtl/kz_rvc_expand.sv rtl/kz_decoder.sv rtl/kz_tage_sc_l.sv rtl/kz_ittage.sv \
+  rtl/kz_pkg.sv rtl/kz_sram.sv rtl/kz_rvc_expand.sv rtl/kz_decoder.sv rtl/kz_tage_sc_l.sv rtl/kz_ittage.sv rtl/kz_bimodal.sv \
   rtl/kz_tlb.sv rtl/kz_ptw.sv rtl/kz_dcache.sv rtl/kz_frontend.sv rtl/kz_decode.sv \
   rtl/kz_rename.sv rtl/kz_iq.sv rtl/kz_rob.sv rtl/kz_exu.sv rtl/kz_dpf.sv rtl/kz_lsu.sv rtl/kz_csr.sv \
   rtl/kz_fpu.sv rtl/kz_core.sv rtl/kz_l2.sv rtl/kz_dram.sv rtl/kz_memsys.sv rtl/kz_soc.sv
@@ -46,13 +50,15 @@ VFLAGS := --cc --exe --build -j 2 --top-module kz_soc -O3 --x-assign fast --x-in
   -Wno-fatal -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME \
   -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-LATCH -Wno-MULTIDRIVEN \
   -Wno-TIMESCALEMOD -Wno-SELRANGE -Wno-ALWCOMBORDER -Wno-BLKANDNBLK -Wno-UNSIGNED -Wno-CMPCONST \
-  +incdir+$(FPU)/common_cells/include -DKZ_TRACE -DKZ_ASSERT --assert -DKZ_CFG_$(CFG) \
-  -CFLAGS "-O2 -march=native -std=c++20 -I$(SPIKE_INC)" -LDFLAGS "$(SPIKE_LIBS)" --Mdir $(BUILD)/obj_$(CFG)
+  +incdir+$(FPU)/common_cells/include -DKZ_TRACE -DKZ_ASSERT --assert -DKZ_CFG_$(CFG) $(DEFS) \
+  -CFLAGS "-O2 -march=native -std=c++20 -I$(SPIKE_INC)" -LDFLAGS "$(SPIKE_LIBS)" --Mdir $(BUILD)/obj_$(CFG_TAG)
 
-SIM := $(BUILD)/obj_$(CFG)/Vkz_soc
-DBG := $(BUILD)/dbg_$(CFG)/Vkz_soc
+SIM := $(BUILD)/obj_$(CFG_TAG)/Vkz_soc
+DBG := $(BUILD)/dbg_$(CFG_TAG)/Vkz_soc
 
-.PHONY: sim clean
+.PHONY: sim clean simpath
+simpath:   # print the simulator path of this CFG / DEFS
+	@echo $(SIM)
 sim: $(SIM)
 
 $(SIM): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp tb/cosim_spike.cc tb/cosim_spike.h
@@ -64,8 +70,8 @@ $(SIM): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp tb/cosim_spike.cc tb/cosim_spike.
 #   xrand: undriven / uninitialised state randomised; run with
 #          +verilator+rand+reset+2 +verilator+seed+<N> so every seed starts
 #          the arrays and flops without a reset from different values
-COV   := $(BUILD)/cov_$(CFG)/Vkz_soc
-XRAND := $(BUILD)/xr_$(CFG)/Vkz_soc
+COV   := $(BUILD)/cov_$(CFG_TAG)/Vkz_soc
+XRAND := $(BUILD)/xr_$(CFG_TAG)/Vkz_soc
 .PHONY: cov xrand
 cov: $(COV)
 xrand: $(XRAND)

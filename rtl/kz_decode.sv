@@ -16,6 +16,7 @@ module kz_decode
   input  logic              clk,
   input  logic              rst_n,
   input  logic              bp_1rd,         // predictor arrays: one shared read port
+  input  logic              bp_static,      // run time: static prediction (BTFN), no ITTAGE
   // fetch queue
   input  logic              fq_valid [FQ_WIN],   // [DEC_W..] only to look one group ahead
   input  fetch_entry_t      fq       [FQ_WIN],
@@ -61,10 +62,13 @@ module kz_decode
   end
 
   // ---------------------------------------------------------------- RAS
-  localparam int RAS_N = 16;
-  logic [63:0] ras_s [RAS_N];
-  logic [63:0] ras_c [RAS_N];
-  logic [3:0]  ras_sp, ras_cp;     // points to next free slot
+  // (RAS_N = 0: no RAS, returns use the BTB target like other indirect
+  // jumps; the arrays below are then a never-used dummy entry)
+  localparam int RAS_A = (RAS_N > 0) ? RAS_N : 1;
+  localparam int RAS_W = (RAS_N > 1) ? $clog2(RAS_N) : 1;
+  logic [63:0] ras_s [RAS_A];
+  logic [63:0] ras_c [RAS_A];
+  logic [RAS_W-1:0] ras_sp, ras_cp;     // points to next free slot
   logic        flush_d;
 
   // ---------------------------------------------------------------- predictor
@@ -77,28 +81,50 @@ module kz_decode
   logic [1:0]  s_type;
   logic [63:0] s_target;
 
-  kz_tage_sc_l u_bp (
-    .clk, .rst_n, .shared_rd(bp_1rd),
-    .r_valid(r_valid && r_dir), .r_pc,
-    .p_pc(p_pc), .p_ok(p_ok), .p_taken(p_taken), .p_src(pred_src),
-    .s_valid(s_valid), .s_pc(p_pc), .s_type(s_type), .s_taken(s_taken), .s_target(s_target),
-    .c_valid(bp_commit.valid), .c_pc(bp_commit.pc), .c_type(bp_commit.btype), .c_taken(bp_commit.taken),
-    .c_target(bp_commit.target), .c_ready(c_ready_t),
-    .flush(flush), .ready(pr_ready)
-  );
+  // direction predictor (BP_DIR): 0 TAGE-SC-L, 1 bimodal, 2 static (no logic)
+  if (BP_DIR == 0) begin : g_tage
+    kz_tage_sc_l #(.NT(TAGE_NT), .LOGT(TAGE_LOGT), .LOGB(TAGE_LOGB)) u_bp (
+      .clk, .rst_n, .shared_rd(bp_1rd),
+      .r_valid(r_valid && r_dir), .r_pc,
+      .p_pc(p_pc), .p_ok(p_ok), .p_taken(p_taken), .p_src(pred_src),
+      .s_valid(s_valid), .s_pc(p_pc), .s_type(s_type), .s_taken(s_taken), .s_target(s_target),
+      .c_valid(bp_commit.valid), .c_pc(bp_commit.pc), .c_type(bp_commit.btype), .c_taken(bp_commit.taken),
+      .c_target(bp_commit.target), .c_ready(c_ready_t),
+      .flush(flush), .ready(pr_ready)
+    );
+  end else if (BP_DIR == 1) begin : g_bim
+    kz_bimodal #(.LOGB(BIM_LOGB)) u_bp (
+      .clk, .rst_n, .shared_rd(bp_1rd),
+      .r_valid(r_valid && r_dir), .r_pc,
+      .p_pc(p_pc), .p_ok(p_ok), .p_taken(p_taken), .p_src(pred_src),
+      .s_valid(s_valid), .s_pc(p_pc), .s_type(s_type), .s_taken(s_taken), .s_target(s_target),
+      .c_valid(bp_commit.valid), .c_pc(bp_commit.pc), .c_type(bp_commit.btype), .c_taken(bp_commit.taken),
+      .c_target(bp_commit.target), .c_ready(c_ready_t),
+      .flush(flush), .ready(pr_ready)
+    );
+  end else begin : g_static
+    assign p_ok = 1'b1; assign p_taken = 1'b0; assign pred_src = 3'd0;
+    assign c_ready_t = 1'b1; assign pr_ready = 1'b1;
+  end
 
   // ---------------------------------------------------------------- indirect target predictor
   logic        it_hit;
   logic [63:0] it_target;
-  kz_ittage u_itp (
-    .clk, .rst_n, .shared_rd(bp_1rd),
-    .r_valid(r_valid && r_ind), .r_pc,
-    .p_pc(p_pc), .p_ok(it_ok), .p_hit(it_hit), .p_target(it_target),
-    .s_valid(s_valid), .s_pc(p_pc), .s_taken(s_taken), .s_target(s_target),
-    .c_valid(bp_commit.valid), .c_train(bp_commit.btype == 2'd2 && bp_commit.cf != CF_RET),
-    .c_pc(bp_commit.pc), .c_taken(bp_commit.taken), .c_target(bp_commit.target),
-    .c_ready(c_ready_i), .flush(flush)
-  );
+  logic        it_hit_a;
+  if (HAS_ITTAGE) begin : g_itt
+    kz_ittage u_itp (
+      .clk, .rst_n, .shared_rd(bp_1rd),
+      .r_valid(r_valid && r_ind), .r_pc,
+      .p_pc(p_pc), .p_ok(it_ok), .p_hit(it_hit_a), .p_target(it_target),
+      .s_valid(s_valid), .s_pc(p_pc), .s_taken(s_taken), .s_target(s_target),
+      .c_valid(bp_commit.valid), .c_train(bp_commit.btype == 2'd2 && bp_commit.cf != CF_RET),
+      .c_pc(bp_commit.pc), .c_taken(bp_commit.taken), .c_target(bp_commit.target),
+      .c_ready(c_ready_i), .flush(flush)
+    );
+  end else begin : g_no_itt
+    assign it_ok = 1'b1; assign it_hit_a = 1'b0; assign it_target = '0; assign c_ready_i = 1'b1;
+  end
+  assign it_hit = it_hit_a && !bp_static;
   assign bp_ready = c_ready_t && c_ready_i;
 
   // ---------------------------------------------------------------- control
@@ -156,14 +182,18 @@ module kz_decode
       pt[i]  = 1'b0;
       ptg[i] = fq[i].pc + du[i].imm;
       unique case (du[i].cf)
-        CF_BR:  pt[i] = p_taken;
+        // static (BP_DIR 2 or +bp-static): backward taken, forward not taken
+        CF_BR:  pt[i] = (BP_DIR == 2 || bp_static) ? du[i].imm[63] : p_taken;
         CF_JAL: pt[i] = 1'b1;
         CF_CALL: begin
           if (du[i].op == BR_JAL) pt[i] = 1'b1;
           else if (i == ci && it_hit) begin pt[i] = 1'b1; ptg[i] = it_target; end
           else begin pt[i] = fq[i].btb_taken; ptg[i] = fq[i].btb_target; end
         end
-        CF_RET: begin pt[i] = 1'b1; ptg[i] = ras_s[ras_sp - 4'd1]; end
+        CF_RET: begin
+          if (RAS_N > 0) begin pt[i] = 1'b1; ptg[i] = ras_s[ras_sp - 1'b1]; end
+          else begin pt[i] = fq[i].btb_taken; ptg[i] = fq[i].btb_target; end
+        end
         CF_JALR: begin
           if (i == ci && it_hit) begin pt[i] = 1'b1; ptg[i] = it_target; end
           else begin pt[i] = fq[i].btb_taken; ptg[i] = fq[i].btb_target; end
@@ -274,28 +304,28 @@ module kz_decode
       for (int i = 0; i < DEC_W; i++) begin dr_valid[i] <= 1'b0; dr_uop[i] <= '0; end
       wait_flush <= 1'b0;
       ras_sp <= '0; ras_cp <= '0; flush_d <= 1'b0;
-      for (int i = 0; i < RAS_N; i++) begin ras_s[i] <= '0; ras_c[i] <= '0; end
+      for (int i = 0; i < RAS_A; i++) begin ras_s[i] <= '0; ras_c[i] <= '0; end
     end else begin
       flush_d <= flush;
       // ---- committed RAS ----
-      if (bp_commit.valid) begin
+      if (RAS_N > 0 && bp_commit.valid) begin
         if (bp_commit.cf == CF_CALL) begin
           ras_c[ras_cp] <= bp_commit.pc + (bp_commit.rvc ? 64'd2 : 64'd4);
-          ras_cp <= ras_cp + 4'd1;
+          ras_cp <= ras_cp + 1'b1;
         end else if (bp_commit.cf == CF_RET) begin
-          ras_cp <= ras_cp - 4'd1;
+          ras_cp <= ras_cp - 1'b1;
         end
       end
       // ---- speculative RAS ----
       if (flush_d) begin
         ras_s  <= ras_c;
         ras_sp <= ras_cp;
-      end else if (s_valid) begin
+      end else if (RAS_N > 0 && s_valid) begin
         if (du[ci].cf == CF_CALL) begin
           ras_s[ras_sp] <= fq[ci].pc + len_of(du[ci]);
-          ras_sp <= ras_sp + 4'd1;
+          ras_sp <= ras_sp + 1'b1;
         end else if (du[ci].cf == CF_RET) begin
-          ras_sp <= ras_sp - 4'd1;
+          ras_sp <= ras_sp - 1'b1;
         end
       end
 

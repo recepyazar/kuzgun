@@ -44,6 +44,7 @@ module kz_soc
   //   +csr-flush-all  flush on every CSR write (the original behaviour)
   //   +no-ldwake  wake load consumers at write-back only (no early wakeup)
   //   +bp-1rd     predictor arrays with one read port (updates compete with predictions)
+  //   +bp-static  static branch prediction (backward taken), no indirect predictor
   // Verification stress (DRAM model only):
   //   +mem-jitter=N  0..N extra cycles per DRAM read (in order)
   //   +mem-stall=P   DRAM refuses a request with probability P/128
@@ -75,6 +76,7 @@ module kz_soc
     if ($test$plusargs("csr-flush-all")) mem_cfg.csr_flush_all = 1'b1;
     if ($test$plusargs("no-ldwake")) mem_cfg.ldwake_off = 1'b1;
     if ($test$plusargs("bp-1rd")) mem_cfg.bp_1rd = 1'b1;
+    if ($test$plusargs("bp-static")) mem_cfg.bp_static = 1'b1;
   end
 
 
