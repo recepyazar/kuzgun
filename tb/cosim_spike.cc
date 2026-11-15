@@ -264,6 +264,9 @@ bool cosim_commit(uint64_t pc, uint32_t insn, bool rvc, bool rd_en, bool rd_fp, 
     else s->XPR.write(rd, wdata);
   }
   if (csr && csr_of(insn) == CSR_MISA) g_p->put_csr(CSR_MISA, g_misa);
+  // Kuzgun drops the LR reservation on every trap and xRET (allowed: an SC
+  // may fail for such reasons); Spike keeps it, so drop it there too
+  if (insn == 0x30200073 || insn == 0x10200073) g_p->get_mmu()->yield_load_reservation();
   if (csr && csr_of(insn) >= 0x3a0 && csr_of(insn) <= 0x3ef) open_pmp();
   if (!match_stores(why, sizeof why)) { dump(why); return false; }
   if (take) return true;
@@ -332,6 +335,7 @@ bool cosim_trap(uint64_t epc, int cause, bool irq, uint64_t tval) {
     }
   }
   if (!check_trap_state(epc, (uint64_t)cause, tval, irq, why, sizeof why)) { dump(why); return false; }
+  g_p->get_mmu()->yield_load_reservation();
   return true;
 }
 

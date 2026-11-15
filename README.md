@@ -54,6 +54,7 @@ change the architectural result, so any difference is a bug.
 | Lock-step co-simulation (`+cosim`, `scripts/lockstep_all.sh`): ISA / arch-test / bench / riscv-dv | 754 | no mismatch (3 ISA tests fail by design on both: `pmpaddr`, `ma_data` p/v) |
 | Lock-step Linux boot (OpenSBI + Linux 6.6 to `/init` and power-off), default memory system | 1 | 39.26 M instructions, 15 726 traps (86 interrupts), 6.43 M stores identical to Spike, instruction by instruction |
 | Lock-step Linux boot under random memory systems (`+mem-lat` / `+mem-ii` / jitter / stalls / `+no-l2` / `+bp-1rd`) | 4 | found an AMO applied twice when an interrupt arrived between its memory update and its commit (fixed); after the fix all 4 identical (88-104 interrupts each) |
+| `scripts/fuzz.sh` + `fuzz_gen.py`: random programs (M / S / U, Sv39, timer interrupts every 1-20 ticks, aliasing loads / stores / AMO / LR-SC, FP, M, B, branches, loops, indirect jumps, CSRs, fences, traps) under random memory systems, in lock-step | 12 (smoke) | 12 identical; 1000-seed campaign in progress |
 | `sw/directed/amo_irq.S` (AMO loop under a timer interrupt every mtime tick) | | fails on the unfixed core in every configuration, passes after the fix; 3 336 interrupts identical to Spike in lock-step |
 
 **Lock-step co-simulation** (`tb/cosim_spike.cc`, `+cosim`): Spike is linked
@@ -372,6 +373,7 @@ python3 scripts/build_arch_tests.py <riscv-arch-test 3.x> build/arch
 tools/install/venv/bin/python3 scripts/riscv_dv.py <riscv-dv> build/dv 100 1   # needs pyvsc
 make cov && scripts/coverage.sh build/cov_2W/Vkz_soc build/cov build/isa build/arch/elf
 scripts/lockstep_all.sh build/obj_2W/Vkz_soc build/isa  # lock-step co-sim per test
+scripts/fuzz.sh build/obj_2W/Vkz_soc 100 1             # lock-step fuzzing -> build/fuzz/
 build/obj_2W/Vkz_soc +elf=<fw_payload.elf> +dtb=sw/linux/kuzgun.dtb +max-cycles=200000000 +cosim
 ```
 
