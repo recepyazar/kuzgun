@@ -50,7 +50,21 @@ change the architectural result, so any difference is a bug.
 | `scripts/stress.sh`: per seed a random test (ISA / bench / membench) and a random memory system (`+mem-lat` 1..300, `+mem-ii` 1..16, `+mem-jitter` 0..200, `+mem-stall` 0..110/128, chicken bits, `+pf-dist`) | 300 | 300 identical |
 | same with arch-test added and the X-randomised build (`make xrand`, state not set by reset differs per seed) | 400 | 400 identical |
 | `make xrand`, CoreMark with several X seeds | | found the ITTAGE init sweep not running under reset (fixed): cycle counts now independent of the seed |
-| `scripts/riscv_dv.py`: riscv-dv (pygen) random programs, 21 test types, M mode | 21 | 21 identical |
+| `scripts/riscv_dv.py`: riscv-dv (pygen) random programs, M mode | 200 | 198 identical in the offline diff (2: riscv-dv writes `misa`, Spike drops B, Kuzgun's `misa` is read-only); 200 clean in lock-step |
+| Lock-step co-simulation (`+cosim`, `scripts/lockstep_all.sh`): ISA / arch-test / bench / riscv-dv | 754 | no mismatch (3 ISA tests fail by design on both: `pmpaddr`, `ma_data` p/v) |
+| Lock-step Linux boot (OpenSBI + Linux 6.6 to `/init` and power-off) | 1 | 39.26 M instructions, 15 726 traps (86 interrupts) identical to Spike, instruction by instruction |
+
+**Lock-step co-simulation** (`tb/cosim_spike.cc`, `+cosim`): Spike is linked
+into the testbench and replays every commit and trap of Kuzgun on its own
+copy of memory, comparing pc, privilege, retire vs. trap, the register write
+and trap cause / epc / tval on the spot.  Kuzgun's values are taken for
+MMIO loads and for reads of counters, `mip` / `sip`, PMP registers and
+`marchid` / `mimpid`; Spike never takes an interrupt by itself, it gets the
+one Kuzgun takes and must take the same trap.  Legal implementation
+differences are handled explicitly: `misa` writes are undone on Spike, Spike
+keeps one open PMP entry, accesses to the debug-trigger CSRs Kuzgun lacks
+trap on Spike too, `medeleg[0]` may differ.  Unlike the offline log diff
+this covers interrupts and device input, so the whole Linux boot is checked.
 
 pygen limits what riscv-dv can generate here: no directed instruction
 streams, no sub programs, M-mode boot only (each of these hangs or fails in
@@ -342,6 +356,8 @@ scripts/regress.sh 2W
 +stress-seed=<S>     seed of the two above
 +trace-cyc           prefix commit-log lines with the cycle (debugging)
 +cov=<file>          coverage output of a `make cov` build (default coverage.dat)
++cosim               lock-step co-simulation against Spike (stops at the first difference)
++cosim-isa=<isa>     Spike ISA string for +cosim (default rv64gcb_zicntr)
 ```
 
 ### Verification
@@ -351,6 +367,8 @@ make xrand && XRAND=1 scripts/stress.sh build/xr_2W/Vkz_soc 300 1
 python3 scripts/build_arch_tests.py <riscv-arch-test 3.x> build/arch
 tools/install/venv/bin/python3 scripts/riscv_dv.py <riscv-dv> build/dv 100 1   # needs pyvsc
 make cov && scripts/coverage.sh build/cov_2W/Vkz_soc build/cov build/isa build/arch/elf
+scripts/lockstep_all.sh build/obj_2W/Vkz_soc build/isa  # lock-step co-sim per test
+build/obj_2W/Vkz_soc +elf=<fw_payload.elf> +dtb=sw/linux/kuzgun.dtb +max-cycles=200000000 +cosim
 ```
 
 ### Predictor comparison

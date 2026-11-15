@@ -37,12 +37,17 @@ RTL_SRCS := \
   rtl/kz_rename.sv rtl/kz_iq.sv rtl/kz_rob.sv rtl/kz_exu.sv rtl/kz_dpf.sv rtl/kz_lsu.sv rtl/kz_csr.sv \
   rtl/kz_fpu.sv rtl/kz_core.sv rtl/kz_l2.sv rtl/kz_dram.sv rtl/kz_memsys.sv rtl/kz_soc.sv
 
+# tb/cosim_spike.cc links Spike (scripts/setup_tools.sh) for +cosim
+SPIKE_INC  := $(CURDIR)/tools/install/include
+SPIKE_LIBS := -L$(CURDIR)/tools/install/lib -lriscv -lsoftfloat -ldisasm -lfesvr -Wl,-rpath,$(CURDIR)/tools/install/lib
+TB_SRCS    := $(CURDIR)/tb/tb_main.cpp $(CURDIR)/tb/cosim_spike.cc
+
 VFLAGS := --cc --exe --build -j 2 --top-module kz_soc -O3 --x-assign fast --x-initial fast \
   -Wno-fatal -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME \
   -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-LATCH -Wno-MULTIDRIVEN \
   -Wno-TIMESCALEMOD -Wno-SELRANGE -Wno-ALWCOMBORDER -Wno-BLKANDNBLK -Wno-UNSIGNED -Wno-CMPCONST \
   +incdir+$(FPU)/common_cells/include -DKZ_TRACE -DKZ_CFG_$(CFG) \
-  -CFLAGS "-O2 -march=native" --Mdir $(BUILD)/obj_$(CFG)
+  -CFLAGS "-O2 -march=native -std=c++20 -I$(SPIKE_INC)" -LDFLAGS "$(SPIKE_LIBS)" --Mdir $(BUILD)/obj_$(CFG)
 
 SIM := $(BUILD)/obj_$(CFG)/Vkz_soc
 DBG := $(BUILD)/dbg_$(CFG)/Vkz_soc
@@ -50,9 +55,9 @@ DBG := $(BUILD)/dbg_$(CFG)/Vkz_soc
 .PHONY: sim clean
 sim: $(SIM)
 
-$(SIM): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
+$(SIM): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp tb/cosim_spike.cc tb/cosim_spike.h
 	@mkdir -p $(BUILD)
-	$(VERILATOR) $(VFLAGS) $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
+	$(VERILATOR) $(VFLAGS) $(FPU_SRCS) $(RTL_SRCS) $(TB_SRCS) -o Vkz_soc
 
 # Verification builds
 #   cov:   line + toggle coverage (run, then scripts/coverage.sh)
@@ -64,22 +69,22 @@ XRAND := $(BUILD)/xr_$(CFG)/Vkz_soc
 .PHONY: cov xrand
 cov: $(COV)
 xrand: $(XRAND)
-$(COV): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
+$(COV): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp tb/cosim_spike.cc tb/cosim_spike.h
 	@mkdir -p $(BUILD)
 	$(VERILATOR) $(subst $(BUILD)/obj_,$(BUILD)/cov_,$(VFLAGS)) --coverage-line --coverage-toggle \
-	  $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
-$(XRAND): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
+	  $(FPU_SRCS) $(RTL_SRCS) $(TB_SRCS) -o Vkz_soc
+$(XRAND): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp tb/cosim_spike.cc tb/cosim_spike.h
 	@mkdir -p $(BUILD)
 	$(VERILATOR) $(subst --x-initial fast,--x-initial unique,$(subst --x-assign fast,--x-assign unique,$(subst $(BUILD)/obj_,$(BUILD)/xr_,$(VFLAGS)))) \
-	  $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
+	  $(FPU_SRCS) $(RTL_SRCS) $(TB_SRCS) -o Vkz_soc
 
 clean:
 	rm -rf $(BUILD)
 
 dbg: $(DBG)
-$(DBG): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp
+$(DBG): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp tb/cosim_spike.cc tb/cosim_spike.h
 	@mkdir -p $(BUILD)
-	$(VERILATOR) $(subst $(BUILD)/obj_,$(BUILD)/dbg_,$(VFLAGS)) -DKZ_DEBUG $(FPU_SRCS) $(RTL_SRCS) $(CURDIR)/tb/tb_main.cpp -o Vkz_soc
+	$(VERILATOR) $(subst $(BUILD)/obj_,$(BUILD)/dbg_,$(VFLAGS)) -DKZ_DEBUG $(FPU_SRCS) $(RTL_SRCS) $(TB_SRCS) -o Vkz_soc
 
 # Standalone predictor harness (RTL TAGE-SC-L on a branch trace)
 BP := $(BUILD)/bp/Vkz_tage_sc_l

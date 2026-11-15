@@ -10,6 +10,7 @@
 #include <elf.h>
 #include "Vkz_soc.h"
 #include "verilated.h"
+#include "cosim_spike.h"
 #if VM_COVERAGE
 #include "verilated_cov.h"
 #endif
@@ -117,6 +118,7 @@ extern "C" void kz_finish(int code) {
   else finish_code = 0;   // reset request: treat as end of run
 }
 static uint64_t g_cyc = 0;          // current cycle (for +uart-ts / +trace-cyc)
+static bool cosim_on = false;       // +cosim: lock-step comparison against Spike
 static bool trace_cyc = false;      // +trace-cyc: prefix commit-log lines with the cycle (debug only)
 static bool uart_ts = false, uart_bol = true;
 extern "C" void kz_uart_putc(char c) {
@@ -128,6 +130,9 @@ extern "C" void kz_uart_putc(char c) {
 
 extern "C" void kz_trace_commit(long long pc, int insn, int rvc, int rd_en, int rd_fp, int rd,
                                 long long wdata, int priv) {
+  if (cosim_on && finish_code < 0 &&
+      !cosim_commit((uint64_t)pc, (uint32_t)insn, rvc, rd_en, rd_fp, rd, (uint64_t)wdata, priv))
+    finish_code = 99;
   if (!trace_fp) return;
   if (trace_cyc) fprintf(trace_fp, "[%llu] ", (unsigned long long)g_cyc);
   if (rvc)
@@ -141,6 +146,8 @@ extern "C" void kz_trace_commit(long long pc, int insn, int rvc, int rd_en, int 
   fprintf(trace_fp, "\n");
 }
 extern "C" void kz_trace_trap(long long epc, int cause, int irq, long long tval) {
+  if (cosim_on && finish_code < 0 && !cosim_trap((uint64_t)epc, cause, irq, (uint64_t)tval))
+    finish_code = 99;
   if (!trace_fp) return;
   fprintf(trace_fp, "core   0: exception %s%d epc 0x%016llx tval 0x%016llx\n", irq ? "irq " : "", cause,
           (unsigned long long)epc, (unsigned long long)tval);
@@ -191,6 +198,7 @@ int main(int argc, char **argv) {
   const char *elf = nullptr;
   const char *trace = nullptr;
   const char *dtb_path = nullptr;
+  const char *cosim_isa = "rv64gcb_zicntr";  // +cosim-isa=<Spike ISA string>
   const char *cov_path = "coverage.dat";   // +cov=<file> (coverage builds: make cov)
   uint64_t max_cycles = 20000000;
   bool quiet = false;
@@ -205,6 +213,8 @@ int main(int argc, char **argv) {
     else if (a == "+uart-quiet") uart_quiet = true;
     else if (a == "+uart-ts") uart_ts = true;
     else if (a == "+trace-cyc") trace_cyc = true;
+    else if (a == "+cosim") cosim_on = true;
+    else if (a.rfind("+cosim-isa=", 0) == 0) cosim_isa = argv[i] + 11;
     else if (a.rfind("+cov=", 0) == 0) cov_path = argv[i] + 5;
     else if (a.rfind("+progress=", 0) == 0) progress = strtoull(argv[i] + 10, nullptr, 0);
   }
@@ -219,6 +229,7 @@ int main(int argc, char **argv) {
     if (dtb.empty()) { fprintf(stderr, "cannot read dtb %s\n", dtb_path); return 2; }
   }
   brom_init(info.entry, dtb);
+  if (cosim_on) cosim_init(dram.data(), DRAM_BASE, DRAM_SIZE, brom.data(), BROM_BASE, brom.size(), cosim_isa);
   if (trace) trace_fp = fopen(trace, "w");
 
   auto *top = new Vkz_soc;
@@ -244,6 +255,7 @@ int main(int argc, char **argv) {
               (unsigned long long)top->perf_instret);
   }
   if (trace_fp) fclose(trace_fp);
+  if (cosim_on && rc != 99) cosim_report();
 
   uint64_t cycles = top->perf_cycles, inst = top->perf_instret;
   uint64_t br = top->perf_cond_br, brm = top->perf_cond_misp;
