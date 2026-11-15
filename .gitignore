@@ -8,3 +8,4 @@ tools/src/
 tools/install/
 formal/*/*_bmc/
 formal/*/*_prove*/
+formal/*/iq/
