@@ -53,8 +53,13 @@ module kz_ittage #(
   logic [63:0]    ih [2];      // [0] speculative, [1] committed
   logic           flush_d;
   logic [7:0]     lfsr;
+  // Array init sweep while reset is held (as in kz_tage_sc_l): one row per
+  // cycle, a free-running row counter, so every row is written within IE
+  // reset cycles whatever the counter starts from.
   logic           init_v;
   logic [LOGI-1:0] init_i;
+  assign init_v = !rst_n;
+  always_ff @(posedge clk) init_i <= init_i + 1'b1;
 
   function automatic logic [63:0] fold(input logic [63:0] h, input int len, input int w);
     logic [63:0] r, x;
@@ -204,10 +209,6 @@ module kz_ittage #(
     end else begin
       flush_d <= flush;
       lfsr <= {lfsr[6:0], lfsr[7] ^ lfsr[5] ^ lfsr[4] ^ lfsr[3]};
-      if (init_v) begin
-        init_i <= init_i + 1'b1;
-        if (init_i == '1) init_v <= 1'b0;
-      end
       if (flush_d)      ih[0] <= ih[1];
       else if (s_valid) ih[0] <= hist_next(ih[0], s_pc, s_taken, s_target);
       if (c_valid)      ih[1] <= hist_next(ih[1], c_pc, c_taken, c_target);
