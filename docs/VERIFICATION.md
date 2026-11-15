@@ -19,7 +19,7 @@ reasoning and the coverage gaps.
 | System | OpenSBI + Linux boot (also in lock-step, also under stress) | everything together |
 | Fuzzing | `scripts/fuzz.sh` + `fuzz_gen.py`, in lock-step | long random programs in M/S/U with Sv39 and frequent timer interrupts, aliasing memory ops, AMO, LR/SC, FP, traps, under random memory systems |
 | Assertions | `KZ_ASSERT` (default build, ~11 % simulation time) | internal invariants: free list / RAT, MSHR uniqueness, queue bounds, locked-op ordering |
-| Formal | SymbiYosys + z3 / abc (`formal/iq/iq.sby`) | issue queue: no entry issued on two ports, issued entries valid / ready / allowed, entries conserved, oldest-first select; proven unbounded (k-induction) for N=4, 2 ports; a mutation (select mask removed) fails at step 2 |
+| Formal | SymbiYosys + z3 / abc (`formal/iq/iq.sby`) | issue queue: no entry issued on two ports, issued entries valid / ready / allowed, entries conserved, oldest-first select; proven unbounded (k-induction) for N=4, 2 ports; a mutation (select mask removed) fails at step 2. The real sizes (N=16 / 32) do not close: the model keeps the whole uop per entry (~90 k flops); z3 and abc pdr ran out of time (the select logic is the same loops for any N) |
 
 Lock-step co-simulation takes Kuzgun's value for MMIO loads and for reads of
 counters, `mip`/`sip`, PMP registers and `marchid`/`mimpid`; interrupts are
