@@ -74,3 +74,47 @@ tests written for them (`sw/directed`, run under `+cosim`):
 Observation (not a bug): after M mode clears `msip` through the CLINT and
 executes `mret`, the same MSIP is taken again a few times until the store
 reaches the CLINT (posted IO store), which the specification allows.
+
+## Continuous integration
+
+GitHub Actions runs the same scripts (`scripts/ci/`); every job also runs
+locally with `scripts/ci/run.sh <job>`.
+
+* **Every push / pull request** (`.github/workflows/ci.yml`, ~1 h): 2W
+  model, lock-step ISA (the three expected TESTFAILs are the only ones
+  allowed), directed tests, bench and 30 fuzz seeds.
+* **Every night** (`.github/workflows/nightly.yml`, 00:00 Türkiye): about
+  30 jobs of up to 6 h each, with seeds derived from the date so every
+  night tests new programs:
+  * lock-step ISA + arch-test + bench + directed on 1W, 2W and 4W;
+    membench on 2W
+  * 6 fuzz and 3 memory-system stress shards of 5 h each, 1 X-randomised
+    stress shard
+  * the configuration matrix (`scripts/cfg/phase2.lst` + `phase3.lst`),
+    one configuration per job
+  * Linux built from source (Linux 6.6 + OpenSBI 1.5.1, cached), its boot,
+    the user-space tests and the busybox self-test
+    (`sw/linux/bb_selftest.sh`), all in lock-step
+* **Failures** open an issue labelled `nightly` (or add a comment to the
+  open one) with the failing checks, the seeds and how to reproduce them;
+  logs and failing programs stay in the run's artifacts for 14 days.
+
+Pinned sources: `scripts/ci/fetch_sources.sh` (riscv-tests, riscv-arch-test
+3.10.0, CoreMark, Linux, OpenSBI), `scripts/setup_tools.sh` (Verilator,
+Spike).  CI builds the C++ model with `HOST_MARCH=x86-64-v2` instead of
+`-march=native`.
+
+## Commands
+```sh
+scripts/stress.sh build/obj_2W/Vkz_soc 300 1          # random config stress -> build/stress/
+make xrand && XRAND=1 scripts/stress.sh build/xr_2W/Vkz_soc 300 1
+python3 scripts/build_arch_tests.py <riscv-arch-test 3.x> build/arch
+tools/install/venv/bin/python3 scripts/riscv_dv.py <riscv-dv> build/dv 100 1   # needs pyvsc
+make cov && scripts/coverage.sh build/cov_2W/Vkz_soc build/cov build/isa build/arch/elf
+scripts/lockstep_all.sh build/obj_2W/Vkz_soc build/isa  # lock-step co-sim per test
+scripts/fuzz.sh build/obj_2W/Vkz_soc 100 1             # lock-step fuzzing -> build/fuzz/
+scripts/build_utest.sh build/utest   # Linux user-space tests as an initrd
+build/obj_2W/Vkz_soc +elf=<fw_payload.elf> +dtb=build/utest/utest.dtb +load=build/utest/utest.cpio@0x8f000000 +cosim
+(cd formal/iq && PATH=$PWD/../../tools/install/bin:$PWD/../../tools/install/venv/bin:$PATH sby -f iq.sby prove)
+build/obj_2W/Vkz_soc +elf=<fw_payload.elf> +dtb=sw/linux/kuzgun.dtb +max-cycles=200000000 +cosim
+```

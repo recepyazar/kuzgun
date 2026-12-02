@@ -22,9 +22,11 @@ virtual memory and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.
   vendored in `third_party/cvfpu`
 * Verified commit-for-commit against Spike on riscv-tests
 
-Every structure and predictor is a build knob (`make sim CFG=2W DEFS="-DKZ_BP_DIR=2 -DKZ_BTB_ENTRIES=0"`, see *Configuration* in docs/ARCHITECTURE.md).
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the microarchitecture and
-[docs/PIPELINE.md](docs/PIPELINE.md) for a block diagram and cycle-by-cycle stage chart.
+Every structure and predictor is a build knob (`make sim CFG=2W DEFS="-DKZ_BP_DIR=2 -DKZ_BTB_ENTRIES=0"`, see [docs/en/configuration.md](docs/en/configuration.md)).
+See [docs/en/ARCHITECTURE.md](docs/en/ARCHITECTURE.md) for the microarchitecture and
+[docs/en/PIPELINE.md](docs/en/PIPELINE.md) for a block diagram and cycle-by-cycle stage chart.
+The documentation site (English / Türkçe) is built from `docs/` with Zensical:
+`tools/install/venv/bin/zensical serve` (see docs/README.md).
 
 ## Results (simulation)
 
@@ -292,7 +294,7 @@ scripts/        build/run/regression/co-simulation scripts
 sw/             bare-metal runtime (UART printf), CoreMark port, memory
                 microbenchmarks (sw/membench), Linux bits
 tools/bp_ref/   reference TAGE-SC-L driver and trace converter
-docs/           architecture notes
+docs/           documentation site sources (en/, tr/)
 ```
 
 ## Requirements
@@ -409,7 +411,7 @@ The kernel boot (`Linux version` → `Run /init`) takes 27.35 M cycles; the
 whole run is 54.8 M cycles, of which 20.4 M are idle in WFI (mostly the
 0.2 s sleep before power-off), so the busy IPC is 1.14 (39.3 M instructions).
 Full log with UART cycle stamps, cache statistics and the top-down breakdown
-in [docs/linux_boot.log](docs/linux_boot.log).  The console is
+in [docs/en/linux_boot.log](docs/en/linux_boot.log).  The console is
 `hvc0` (SBI); the 16550 is also probed as `ttyS0` but has no interrupt line.
 
 ## SoC memory map
@@ -422,8 +424,9 @@ in [docs/linux_boot.log](docs/linux_boot.log).  The console is
 | UART 16550 | 0x1000_0000 | 4 KiB |
 | DRAM | 0x8000_0000 | 256 MiB (model) |
 
-## License notes
-Kuzgun RTL is original work.  `third_party/cvfpu` keeps its upstream
+## License
+Kuzgun is licensed under the Apache License 2.0 ([LICENSE](LICENSE)).
+`third_party/cvfpu` keeps its upstream
 licenses (Solderpad 0.51 / Apache-2.0, see `README.license.md` there), with
 vendored OpenC910/OpenE906 units under their own licenses.  `tools/bp_ref/cbp2016_tage_sc_l.h` is
 André Seznec's CBP-2016 predictor from the CBP-2025 framework.
