@@ -14,9 +14,11 @@ runs:
         sudo apt-get install -y -qq --no-install-recommends \
           autoconf bison flex help2man libfl-dev zlib1g-dev ccache perl \
           device-tree-compiler clang lld llvm bc libelf-dev libssl-dev bzip2 xz-utils
+    # restore / save separately: the tools are saved right after they are
+    # built, also when a later step of the job fails
     - name: Tools cache (Verilator, Spike)
       id: tools
-      uses: actions/cache@v6
+      uses: actions/cache/restore@v6
       with:
         path: tools/install
         key: tools-${{ runner.os }}-${{ hashFiles('scripts/setup_tools.sh') }}
@@ -24,6 +26,12 @@ runs:
       if: steps.tools.outputs.cache-hit != 'true'
       shell: bash
       run: scripts/setup_tools.sh verilator spike
+    - name: Save tools cache
+      if: steps.tools.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: tools/install
+        key: tools-${{ runner.os }}-${{ hashFiles('scripts/setup_tools.sh') }}
     - name: Test sources
       if: inputs.sources != ''
       shell: bash

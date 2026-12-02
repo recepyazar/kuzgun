@@ -8,6 +8,7 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$HERE"
+mkdir -p build
 SRC=tools/src
 scripts/build_isa_tests.sh "$SRC/riscv-tests" build/isa > build/isa.build.log 2>&1 || { tail -20 build/isa.build.log; exit 1; }
 python3 scripts/build_arch_tests.py "$SRC/riscv-arch-test" build/arch > build/arch.build.log 2>&1 || { tail -20 build/arch.build.log; exit 1; }
