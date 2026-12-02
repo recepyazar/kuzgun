@@ -5,7 +5,7 @@
 #   verification: SymbiYosys and a Python venv with z3 (formal), pyvsc
 #   (riscv-dv's Python generator).
 # The Makefile and scripts pick them up from there before $PATH.
-# usage: scripts/setup_tools.sh [verilator|spike|yosys|sby|venv ...]   (default: all)
+# usage: scripts/setup_tools.sh [verilator|spike|yosys|sby|venv|gcc ...]   (default: all but gcc)
 # env: JOBS (default nproc)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -62,9 +62,18 @@ build_sby() {
   make -C "$SRC/sby" install PREFIX="$PREFIX"
 }
 
-build_venv() {   # z3 for sby (tools/install/venv/bin on PATH), pyvsc etc. for riscv-dv
+build_gcc() {   # prebuilt xPack riscv-none-elf-gcc (scripts/coremark_gcc.sh: GCC CoreMark)
+  local v=15.2.0-1 f=xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64.tar.gz
+  local url=https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v$v
+  mkdir -p "$SRC/dl"
+  [ -f "$SRC/dl/xpack-gcc.tar.gz" ] || curl -fsSL -o "$SRC/dl/xpack-gcc.tar.gz" "$url/$f"
+  echo "$(curl -fsSL "$url/$f.sha" | cut -d' ' -f1)  $SRC/dl/xpack-gcc.tar.gz" | sha256sum -c
+  tar -C "$PREFIX" -xzf "$SRC/dl/xpack-gcc.tar.gz"
+}
+
+build_venv() {   # z3 for sby, zensical for the docs, pyvsc etc. for riscv-dv
   python3 -m venv "$PREFIX/venv"
-  "$PREFIX/venv/bin/pip" install -q z3-solver PyYAML bitstring tabulate "pandas<=2.2.3" pyvsc pyucis pyboolector
+  "$PREFIX/venv/bin/pip" install -q z3-solver zensical PyYAML bitstring tabulate "pandas<=2.2.3" pyvsc pyucis pyboolector
 }
 
 mkdir -p "$SRC" "$PREFIX"

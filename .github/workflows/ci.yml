@@ -1,0 +1,38 @@
+# Every push / pull request: build the 2W model and the tests, then the smoke
+# set (lock-step ISA, directed, bench, 30 fuzz seeds).  ~1 h.
+name: CI
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  HOST_MARCH: x86-64-v2
+  VJOBS: 4
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Build tests
+        run: scripts/ci/build_tests.sh
+      - name: Build simulator (2W)
+        run: make sim CFG=2W > build/make_2W.log 2>&1 || { tail -50 build/make_2W.log; exit 1; }
+      - name: Smoke
+        run: scripts/ci/run.sh smoke
+      - name: Summary
+        if: always()
+        run: cat build/ci/*/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: smoke-logs
+          path: build/ci
+          retention-days: 14

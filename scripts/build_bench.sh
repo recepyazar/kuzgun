@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build riscv-tests benchmarks (and CoreMark if present) for the Kuzgun SoC.
 # usage: scripts/build_bench.sh <riscv-tests dir> <out dir> [coremark dir]
+# env:   MARCH (default rv64gc), CM_ITER (CoreMark iterations), CM_FLAGS (e.g. -DHAS_FLOAT=0 without F/D)
 set -e
 RT=${1:?riscv-tests dir}
 OUT=${2:?out dir}
@@ -23,7 +24,7 @@ done
 if [ -n "$CM" ] && [ -d "$CM" ]; then
   P=$HERE/sw/coremark
   $CC $CFLAGS -O3 -funroll-loops -I"$CM" -I"$P" -DITERATIONS=${CM_ITER:-10} \
-    -DPERFORMANCE_RUN=1 -DFLAGS_STR="\"-O3 -funroll-loops clang\"" \
+    -DPERFORMANCE_RUN=1 ${CM_FLAGS:-} -DFLAGS_STR="\"-O3 -funroll-loops clang\"" \
     $COMMON "$CM"/core_list_join.c "$CM"/core_main.c "$CM"/core_matrix.c "$CM"/core_state.c \
     "$CM"/core_util.c "$P"/core_portme.c -o "$OUT/coremark.riscv" 2>"$OUT/coremark.err" \
     || echo "build fail: coremark (see $OUT/coremark.err)"

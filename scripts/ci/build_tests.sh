@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Build every test program set the regressions use (needs clang + lld with
+# the RISC-V target, dtc; sources from scripts/ci/fetch_sources.sh):
+#   build/isa (riscv-tests), build/arch/elf (riscv-arch-test), build/bench
+#   (+ CoreMark), build/bench_cs (bench without mm), build/membench,
+#   build/directed
+# usage: scripts/ci/build_tests.sh
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$HERE"
+SRC=tools/src
+scripts/build_isa_tests.sh "$SRC/riscv-tests" build/isa > build/isa.build.log 2>&1 || { tail -20 build/isa.build.log; exit 1; }
+python3 scripts/build_arch_tests.py "$SRC/riscv-arch-test" build/arch > build/arch.build.log 2>&1 || { tail -20 build/arch.build.log; exit 1; }
+scripts/build_bench.sh "$SRC/riscv-tests" build/bench "$SRC/coremark" > build/bench.build.log 2>&1
+mkdir -p build/bench_cs
+for b in build/bench/*.riscv; do
+  [ "$(basename "$b")" = mm.riscv ] || ln -sf "../bench/$(basename "$b")" build/bench_cs/
+done
+scripts/build_membench.sh build/membench > build/membench.build.log 2>&1
+scripts/build_directed.sh build/directed > build/directed.build.log 2>&1
+grep -h "build fail" build/*.build.log || true
+printf "isa %s, arch %s, bench_cs %s, membench %s, directed %s\n" \
+  "$(ls build/isa | grep -vc '^\.')" "$(ls build/arch/elf | wc -l)" "$(ls build/bench_cs | wc -l)" \
+  "$(ls build/membench/*.riscv | wc -l)" "$(ls build/directed | grep -vc '\.')"

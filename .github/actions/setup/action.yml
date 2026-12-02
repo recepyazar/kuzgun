@@ -1,0 +1,30 @@
+name: Kuzgun setup
+description: Host packages, the project-local Verilator + Spike (cached) and the pinned test sources
+inputs:
+  sources:
+    description: arguments for scripts/ci/fetch_sources.sh ("" = none)
+    default: tests
+runs:
+  using: composite
+  steps:
+    - name: Host packages
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends \
+          autoconf bison flex help2man libfl-dev zlib1g-dev ccache perl \
+          device-tree-compiler clang lld llvm bc libelf-dev libssl-dev bzip2 xz-utils
+    - name: Tools cache (Verilator, Spike)
+      id: tools
+      uses: actions/cache@v6
+      with:
+        path: tools/install
+        key: tools-${{ runner.os }}-${{ hashFiles('scripts/setup_tools.sh') }}
+    - name: Build Verilator + Spike
+      if: steps.tools.outputs.cache-hit != 'true'
+      shell: bash
+      run: scripts/setup_tools.sh verilator spike
+    - name: Test sources
+      if: inputs.sources != ''
+      shell: bash
+      run: scripts/ci/fetch_sources.sh ${{ inputs.sources }}

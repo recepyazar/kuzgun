@@ -8,6 +8,10 @@ CFG       ?= 2W
 # Knob overrides (rtl/kz_pkg.sv), e.g. DEFS="-DKZ_BP_DIR=2 -DKZ_BTB_ENTRIES=0".
 # A variant gets its own build directory obj_<CFG>_<hash of DEFS>.
 DEFS      ?=
+# Host CPU for the C++ model (CI uses a portable x86-64 level)
+HOST_MARCH ?= native
+# Parallel C++ compile jobs of one Verilator build
+VJOBS     ?= 2
 CFG_TAG   := $(CFG)$(if $(strip $(DEFS)),_$(shell printf '%s' '$(strip $(DEFS))' | md5sum | cut -c1-8))
 FPU       := third_party/cvfpu
 
@@ -46,12 +50,12 @@ SPIKE_INC  := $(CURDIR)/tools/install/include
 SPIKE_LIBS := -L$(CURDIR)/tools/install/lib -lriscv -lsoftfloat -ldisasm -lfesvr -Wl,-rpath,$(CURDIR)/tools/install/lib
 TB_SRCS    := $(CURDIR)/tb/tb_main.cpp $(CURDIR)/tb/cosim_spike.cc
 
-VFLAGS := --cc --exe --build -j 2 --top-module kz_soc -O3 --x-assign fast --x-initial fast \
+VFLAGS := --cc --exe --build -j $(VJOBS) --top-module kz_soc -O3 --x-assign fast --x-initial fast \
   -Wno-fatal -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME \
   -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-LATCH -Wno-MULTIDRIVEN \
   -Wno-TIMESCALEMOD -Wno-SELRANGE -Wno-ALWCOMBORDER -Wno-BLKANDNBLK -Wno-UNSIGNED -Wno-CMPCONST \
   +incdir+$(FPU)/common_cells/include -DKZ_TRACE -DKZ_ASSERT --assert -DKZ_CFG_$(CFG) $(DEFS) \
-  -CFLAGS "-O2 -march=native -std=c++20 -I$(SPIKE_INC)" -LDFLAGS "$(SPIKE_LIBS)" --Mdir $(BUILD)/obj_$(CFG_TAG)
+  -CFLAGS "-O2 -march=$(HOST_MARCH) -std=c++20 -I$(SPIKE_INC)" -LDFLAGS "$(SPIKE_LIBS)" --Mdir $(BUILD)/obj_$(CFG_TAG)
 
 SIM := $(BUILD)/obj_$(CFG_TAG)/Vkz_soc
 DBG := $(BUILD)/dbg_$(CFG_TAG)/Vkz_soc
@@ -97,7 +101,7 @@ BP := $(BUILD)/bp/Vkz_tage_sc_l
 bp: $(BP)
 $(BP): rtl/kz_sram.sv rtl/kz_tage_sc_l.sv tb/tb_bp.cpp
 	@mkdir -p $(BUILD)
-	$(VERILATOR) --cc --exe --build -j 2 --top-module kz_tage_sc_l -O3 -Wno-fatal -Wno-WIDTH \
+	$(VERILATOR) --cc --exe --build -j $(VJOBS) --top-module kz_tage_sc_l -O3 -Wno-fatal -Wno-WIDTH \
 	  -CFLAGS "-O2" --Mdir $(BUILD)/bp rtl/kz_sram.sv rtl/kz_tage_sc_l.sv $(CURDIR)/tb/tb_bp.cpp -o Vkz_tage_sc_l
 
 # Reference CBP-2016 TAGE-SC-L driver

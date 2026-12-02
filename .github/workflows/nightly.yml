@@ -1,0 +1,168 @@
+# Nightly verification: ~30 jobs of up to 6 h each on fresh random seeds.
+# Any failure opens (or comments on) an issue labelled "nightly" with the
+# failing checks and the commands to reproduce them; logs and failing
+# programs are kept as artifacts for 14 days.
+name: Nightly
+on:
+  schedule:
+    - cron: "0 21 * * *"          # 00:00 in Türkiye
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: minutes per fuzz / stress shard
+        default: "300"
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+env:
+  HOST_MARCH: x86-64-v2
+  VJOBS: 4
+  MINUTES: ${{ inputs.minutes || '300' }}
+
+jobs:
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          sources: ""
+
+  tests:
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: scripts/ci/build_tests.sh
+      - run: tar cf tests.tar build/isa build/arch/elf build/bench build/bench_cs build/membench build/directed
+      - uses: actions/upload-artifact@v7
+        with: { name: tests, path: tests.tar, retention-days: 3 }
+
+  sim:
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      matrix:
+        target: ["sim CFG=2W", "sim CFG=1W", "sim CFG=4W", "xrand CFG=2W"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with: { sources: "" }
+      - run: make ${{ matrix.target }} > make.log 2>&1 || { tail -50 make.log; exit 1; }
+      - id: name
+        run: echo "n=$(echo '${{ matrix.target }}' | tr ' =' '__')" >> "$GITHUB_OUTPUT"
+      - run: tar cf sim.tar build/*/Vkz_soc
+      - uses: actions/upload-artifact@v7
+        with: { name: "sim-${{ steps.name.outputs.n }}", path: sim.tar, retention-days: 3 }
+
+  linux-image:
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with: { sources: "" }
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: build_linux/fw_payload.elf
+          key: linux-${{ hashFiles('sw/linux/**', 'scripts/build_linux.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          scripts/ci/fetch_sources.sh linux
+          scripts/build_linux.sh tools/src/linux tools/src/opensbi build_linux > build_linux.log 2>&1 || { tail -50 build_linux.log; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with: { name: linux-image, path: build_linux/fw_payload.elf, retention-days: 3 }
+
+  test:
+    needs: [tests, sim, linux-image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - lockstep 2W
+          - lockstep 1W
+          - lockstep 4W
+          - membench 2W
+          - fuzz 0
+          - fuzz 1
+          - fuzz 2
+          - fuzz 3
+          - fuzz 4
+          - fuzz 5
+          - stress 0
+          - stress 1
+          - stress 2
+          - xrand 0
+          - linux-boot
+          - linux-utest
+          - linux-busybox
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with: { sources: "" }
+      - uses: actions/download-artifact@v8
+        with: { pattern: "{tests,sim-*}", merge-multiple: false, path: dl }
+      - uses: actions/download-artifact@v8
+        with: { name: linux-image, path: build_linux }
+      - run: for t in dl/*/*.tar; do tar xf "$t"; done
+      - name: ${{ matrix.job }}
+        run: |
+          set -- ${{ matrix.job }}
+          case $1 in fuzz|stress|xrand) scripts/ci/run.sh "$1" "$2" "$MINUTES" ;; *) scripts/ci/run.sh "$@" ;; esac
+      - if: always()
+        run: cat build/ci/*/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - if: always()
+        id: name
+        run: echo "n=$(echo '${{ matrix.job }}' | tr ' ' '_')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "ci-${{ steps.name.outputs.n }}", path: build/ci, retention-days: 14 }
+
+  cfgmatrix:
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with: { sources: "" }
+      - uses: actions/download-artifact@v8
+        with: { name: tests, path: dl }
+      - run: tar xf dl/tests.tar
+      - run: cat scripts/cfg/phase2.lst scripts/cfg/phase3.lst > build/nightly_cfg.lst
+      - run: scripts/ci/run.sh cfgmatrix build/nightly_cfg.lst ${{ matrix.shard }} 13
+      - if: always()
+        run: cat build/ci/*/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "ci-cfgmatrix-${{ matrix.shard }}", path: build/ci, retention-days: 14 }
+
+  report:
+    needs: [tools, tests, sim, linux-image, test, cfgmatrix]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: "ci-*", path: ci }
+      - name: Summary and issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: scripts/ci/report.sh ci
