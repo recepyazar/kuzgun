@@ -24,6 +24,169 @@ package kz_pkg;
   localparam int VLEN      = 39;          // Sv39 virtual address bits
   localparam int PLEN      = 56;          // physical address bits
 
+  // Small presets: the 1W widths plus knob defaults (each still overridable
+  // with -DKZ_<KNOB>).
+  //   MIN   smallest Linux-capable core: RV64IMAC, M/S/U + Sv39, bimodal
+  //         predictor, 4 KiB I$ / D$, no L2, no prefetchers, no FPU
+  //   TINY  RV64IMC, M mode only, static prediction, 2 KiB I$ / D$, small
+  //         windows (bare-metal / RTOS)
+`ifdef KZ_CFG_MIN
+  `define KZ_CFG_1W
+  `ifndef KZ_HAS_F
+    `define KZ_HAS_F 0
+  `endif
+  `ifndef KZ_HAS_D
+    `define KZ_HAS_D 0
+  `endif
+  `ifndef KZ_HAS_ZBA
+    `define KZ_HAS_ZBA 0
+  `endif
+  `ifndef KZ_HAS_ZBB
+    `define KZ_HAS_ZBB 0
+  `endif
+  `ifndef KZ_HAS_ZBS
+    `define KZ_HAS_ZBS 0
+  `endif
+  `ifndef KZ_BP_DIR
+    `define KZ_BP_DIR 1
+  `endif
+  `ifndef KZ_HAS_ITTAGE
+    `define KZ_HAS_ITTAGE 0
+  `endif
+  `ifndef KZ_RAS_N
+    `define KZ_RAS_N 8
+  `endif
+  `ifndef KZ_BTB_ENTRIES
+    `define KZ_BTB_ENTRIES 64
+  `endif
+  `ifndef KZ_IC_SETS
+    `define KZ_IC_SETS 32
+  `endif
+  `ifndef KZ_IC_WAYS
+    `define KZ_IC_WAYS 2
+  `endif
+  `ifndef KZ_IC_MSHR
+    `define KZ_IC_MSHR 2
+  `endif
+  `ifndef KZ_DC_SETS
+    `define KZ_DC_SETS 32
+  `endif
+  `ifndef KZ_DC_WAYS
+    `define KZ_DC_WAYS 2
+  `endif
+  `ifndef KZ_DC_MSHR
+    `define KZ_DC_MSHR 4
+  `endif
+  `ifndef KZ_HAS_L2
+    `define KZ_HAS_L2 0
+  `endif
+  `ifndef KZ_HAS_IPF
+    `define KZ_HAS_IPF 0
+  `endif
+  `ifndef KZ_HAS_DPF
+    `define KZ_HAS_DPF 0
+  `endif
+  `ifndef KZ_ITLB_N
+    `define KZ_ITLB_N 4
+  `endif
+  `ifndef KZ_DTLB_N
+    `define KZ_DTLB_N 8
+  `endif
+`endif
+`ifdef KZ_CFG_TINY
+  `define KZ_CFG_1W
+  `ifndef KZ_HAS_A
+    `define KZ_HAS_A 0
+  `endif
+  `ifndef KZ_HAS_F
+    `define KZ_HAS_F 0
+  `endif
+  `ifndef KZ_HAS_D
+    `define KZ_HAS_D 0
+  `endif
+  `ifndef KZ_HAS_ZBA
+    `define KZ_HAS_ZBA 0
+  `endif
+  `ifndef KZ_HAS_ZBB
+    `define KZ_HAS_ZBB 0
+  `endif
+  `ifndef KZ_HAS_ZBS
+    `define KZ_HAS_ZBS 0
+  `endif
+  `ifndef KZ_HAS_S
+    `define KZ_HAS_S 0
+  `endif
+  `ifndef KZ_HAS_U
+    `define KZ_HAS_U 0
+  `endif
+  `ifndef KZ_BP_DIR
+    `define KZ_BP_DIR 2
+  `endif
+  `ifndef KZ_HAS_ITTAGE
+    `define KZ_HAS_ITTAGE 0
+  `endif
+  `ifndef KZ_RAS_N
+    `define KZ_RAS_N 0
+  `endif
+  `ifndef KZ_BTB_ENTRIES
+    `define KZ_BTB_ENTRIES 0
+  `endif
+  `ifndef KZ_ROB_SIZE
+    `define KZ_ROB_SIZE 16
+  `endif
+  `ifndef KZ_NUM_PREG
+    `define KZ_NUM_PREG 80
+  `endif
+  `ifndef KZ_IQ_INT
+    `define KZ_IQ_INT 4
+  `endif
+  `ifndef KZ_IQ_FP
+    `define KZ_IQ_FP 4
+  `endif
+  `ifndef KZ_MEMQ_SIZE
+    `define KZ_MEMQ_SIZE 4
+  `endif
+  `ifndef KZ_STQ_SIZE
+    `define KZ_STQ_SIZE 4
+  `endif
+  `ifndef KZ_FQ_SIZE
+    `define KZ_FQ_SIZE 8
+  `endif
+  `ifndef KZ_IC_SETS
+    `define KZ_IC_SETS 16
+  `endif
+  `ifndef KZ_IC_WAYS
+    `define KZ_IC_WAYS 2
+  `endif
+  `ifndef KZ_IC_MSHR
+    `define KZ_IC_MSHR 1
+  `endif
+  `ifndef KZ_DC_SETS
+    `define KZ_DC_SETS 16
+  `endif
+  `ifndef KZ_DC_WAYS
+    `define KZ_DC_WAYS 2
+  `endif
+  `ifndef KZ_DC_MSHR
+    `define KZ_DC_MSHR 2
+  `endif
+  `ifndef KZ_HAS_L2
+    `define KZ_HAS_L2 0
+  `endif
+  `ifndef KZ_HAS_IPF
+    `define KZ_HAS_IPF 0
+  `endif
+  `ifndef KZ_HAS_DPF
+    `define KZ_HAS_DPF 0
+  `endif
+  `ifndef KZ_ITLB_N
+    `define KZ_ITLB_N 2
+  `endif
+  `ifndef KZ_DTLB_N
+    `define KZ_DTLB_N 2
+  `endif
+`endif
+
   // preset values (P_*), see the knob list below
 `ifdef KZ_CFG_1W
   localparam int P_FETCH_BYTES = 8;
@@ -562,6 +725,76 @@ package kz_pkg;
   } line_rsp_t;
 
   // Memory hierarchy sizes (see rtl/kz_memsys.sv, rtl/kz_l2.sv, rtl/kz_dcache.sv)
+  // ISA knobs (override with -DKZ_<NAME>=0): an extension that is off is not
+  // built (its instructions are illegal).  D needs F; S needs U.
+`ifdef KZ_HAS_M
+  localparam bit HAS_M = `KZ_HAS_M;
+`else
+  localparam bit HAS_M = 1;
+`endif
+`ifdef KZ_HAS_A
+  localparam bit HAS_A = `KZ_HAS_A;
+`else
+  localparam bit HAS_A = 1;
+`endif
+`ifdef KZ_HAS_F
+  localparam bit HAS_F = `KZ_HAS_F;
+`else
+  localparam bit HAS_F = 1;
+`endif
+`ifdef KZ_HAS_D
+  localparam bit HAS_D = `KZ_HAS_D;
+`else
+  localparam bit HAS_D = 1;
+`endif
+`ifdef KZ_HAS_C
+  localparam bit HAS_C = `KZ_HAS_C;
+`else
+  localparam bit HAS_C = 1;
+`endif
+`ifdef KZ_HAS_ZBA
+  localparam bit HAS_ZBA = `KZ_HAS_ZBA;
+`else
+  localparam bit HAS_ZBA = 1;
+`endif
+`ifdef KZ_HAS_ZBB
+  localparam bit HAS_ZBB = `KZ_HAS_ZBB;
+`else
+  localparam bit HAS_ZBB = 1;
+`endif
+`ifdef KZ_HAS_ZBS
+  localparam bit HAS_ZBS = `KZ_HAS_ZBS;
+`else
+  localparam bit HAS_ZBS = 1;
+`endif
+`ifdef KZ_HAS_S
+  localparam bit HAS_S = `KZ_HAS_S;
+`else
+  localparam bit HAS_S = 1;
+`endif
+`ifdef KZ_HAS_U
+  localparam bit HAS_U = `KZ_HAS_U;
+`else
+  localparam bit HAS_U = 1;
+`endif
+  typedef logic [((!HAS_D || HAS_F) && (!HAS_S || HAS_U)) ? 0 : -1 : 0] chk_isa_t;
+  localparam bit HAS_B = HAS_ZBA && HAS_ZBB && HAS_ZBS;   // misa.B: all three
+  // misa of this build (MXL = 2); the default build gives 8000_0000_0014_112F
+  function automatic logic [63:0] misa_impl();
+    logic [63:0] m;
+    m = 64'h8000_0000_0000_0000;
+    m[0] = HAS_A; m[1] = HAS_B; m[2] = HAS_C; m[3] = HAS_D; m[5] = HAS_F;
+    m[8] = 1'b1;  m[12] = HAS_M; m[18] = HAS_S; m[20] = HAS_U;
+    return m;
+  endfunction
+  localparam logic [63:0] MISA_IMPL = misa_impl();
+  // extension enables seen by the decoder (compile time; misa may clear more)
+  typedef struct packed {
+    logic m, a, f, d, c, zba, zbb, zbs;
+  } ext_en_t;
+  localparam ext_en_t EXT_IMPL = '{m: HAS_M, a: HAS_A, f: HAS_F, d: HAS_D, c: HAS_C,
+                                   zba: HAS_ZBA, zbb: HAS_ZBB, zbs: HAS_ZBS};
+
   // memory-hierarchy knobs (override with -DKZ_<NAME>)
   //   HAS_L2     L2 present (0: the L1s talk to DRAM directly; no L2 logic)
   //   L2_SETS    L2 sets (512 x 8 ways x 64 B = 256 KiB)

@@ -11,6 +11,8 @@ run() {
   rc=$?
   if [[ $out == *"matched Spike"* && $rc == 0 ]]; then
     printf "%-36s OK   %s\n" "$(basename "$t")" "$(grep -o '[0-9]* commits, [0-9]* traps ([0-9]* interrupts)' <<< "$out")"
+  elif [[ $rc == 124 && $out != *"[cosim] MISMATCH"* ]]; then
+    printf "%-36s HUNG (killed after ${TMO:-600} s, no mismatch seen)\n" "$(basename "$t")"
   elif [[ $out == *"matched Spike"* ]]; then
     printf "%-36s TESTFAIL (rc=%d, lock-step clean)\n" "$(basename "$t")" $rc
   else
@@ -20,5 +22,5 @@ run() {
 export -f run; export SIM MAXCYC TMO EXTRA
 ls "$DIR"/$PAT | grep -v '/\.' | xargs -P "${JOBS:-2}" -I{} bash -c 'run {}' | sort > /tmp/lockstep.$$
 cat /tmp/lockstep.$$
-echo "OK=$(grep -c ' OK ' /tmp/lockstep.$$) TESTFAIL=$(grep -c ' TESTFAIL ' /tmp/lockstep.$$) MISMATCH=$(grep -c ' MISMATCH ' /tmp/lockstep.$$)"
+echo "OK=$(grep -c ' OK ' /tmp/lockstep.$$) TESTFAIL=$(grep -c ' TESTFAIL ' /tmp/lockstep.$$) MISMATCH=$(grep -c ' MISMATCH ' /tmp/lockstep.$$) HUNG=$(grep -c ' HUNG ' /tmp/lockstep.$$)"
 rm -f /tmp/lockstep.$$

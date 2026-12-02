@@ -56,7 +56,6 @@ module kz_csr
   logic [4:0]  fflags;
   logic [2:0]  frm_r;
 
-  localparam logic [63:0] MISA = 64'h8000_0000_0014_112F; // RV64 IMAFDCB SU
   localparam logic [63:0] MEDELEG_MASK = 64'h0000_0000_0000_B3FF;
   localparam logic [63:0] MIDELEG_MASK = 64'h0000_0000_0000_0222;
   localparam logic [63:0] MIE_MASK     = 64'h0000_0000_0000_0AAA;
@@ -91,8 +90,8 @@ module kz_csr
     mstatus_v[20] = s_tvm;
     mstatus_v[21] = s_tw;
     mstatus_v[22] = s_tsr;
-    mstatus_v[33:32] = 2'd2;
-    mstatus_v[35:34] = 2'd2;
+    mstatus_v[33:32] = HAS_U ? 2'd2 : 2'd0;     // UXL / SXL: 0 when the mode does not exist
+    mstatus_v[35:34] = HAS_S ? 2'd2 : 2'd0;
     mstatus_v[63] = (s_fs == 2'b11);
     sstatus_v = mstatus_v & 64'h8000_0003_000D_E762;   // SD UXL MXR SUM XS FS VS SPP UBE SPIE SIE
     mip_v = mip_r;
@@ -137,7 +136,7 @@ module kz_csr
       12'h180: rd = satp;
       12'hF11, 12'hF12, 12'hF13, 12'hF14, 12'hF15: rd = '0;  // mvendorid marchid mimpid mhartid mconfigptr
       12'h300: rd = mstatus_v;
-      12'h301: rd = MISA;
+      12'h301: rd = MISA_IMPL;
       12'h302: rd = medeleg;
       12'h303: rd = mideleg;
       12'h304: rd = mie_r;
@@ -161,6 +160,10 @@ module kz_csr
       default: exists = 1'b0;
     endcase
     if (c_addr == 12'h320 || c_addr == 12'h321 || c_addr == 12'h322) exists = (c_addr == 12'h320);
+    // CSRs of extensions / modes that are not built
+    if (!HAS_S && (c_addr[9:8] == 2'b01 || c_addr == 12'h302 || c_addr == 12'h303)) exists = 1'b0;
+    if (!HAS_F && (c_addr == 12'h001 || c_addr == 12'h002 || c_addr == 12'h003)) exists = 1'b0;
+    if (!HAS_U && c_addr == 12'h306) exists = 1'b0;       // mcounteren needs U
   end
 
   // ---------------------------------------------------------------- legality
@@ -176,7 +179,7 @@ module kz_csr
     if (c_addr == 12'h180 && prv == PRIV_S && s_tvm) c_illegal = 1'b1;
     if (is_counter) begin
       if (prv < PRIV_M && !mcounteren[c_addr[4:0]]) c_illegal = 1'b1;
-      if (prv == PRIV_U && !scounteren[c_addr[4:0]]) c_illegal = 1'b1;
+      if (HAS_S && prv == PRIV_U && !scounteren[c_addr[4:0]]) c_illegal = 1'b1;   // no S: mcounteren only
     end
   end
 
@@ -224,8 +227,10 @@ module kz_csr
     x_pc = mret ? mepc : sepc;
   end
 
+  // MPP / SPP legalisation (as Spike): no U -> M; reserved 2 or S without S -> U
   function automatic logic [1:0] legal_priv(input logic [1:0] p);
-    return (p == 2'd2) ? PRIV_U : p;
+    if (!HAS_U) return PRIV_M;
+    return (p == 2'd2 || (p == PRIV_S && !HAS_S)) ? PRIV_U : p;
   endfunction
 
   // ---------------------------------------------------------------- sequential
@@ -233,7 +238,7 @@ module kz_csr
     if (!rst_n) begin
       prv <= PRIV_M;
       sie <= 0; mie <= 0; spie <= 0; mpie <= 0; spp <= 0; s_mprv <= 0; s_sum <= 0; s_mxr <= 0;
-      s_tvm <= 0; s_tw <= 0; s_tsr <= 0; s_mpp <= 2'b00; s_fs <= 2'b00;
+      s_tvm <= 0; s_tw <= 0; s_tsr <= 0; s_mpp <= HAS_U ? 2'b00 : PRIV_M; s_fs <= 2'b00;
       medeleg <= '0; mideleg <= '0; mie_r <= '0; mip_r <= '0;
       mtvec <= '0; stvec <= '0; mscratch <= '0; sscratch <= '0; mepc <= '0; sepc <= '0;
       mcause <= '0; scause <= '0; mtval <= '0; stval <= '0; satp <= '0;
@@ -269,7 +274,7 @@ module kz_csr
         prv  <= s_mpp;
         mie  <= mpie;
         mpie <= 1'b1;
-        s_mpp <= PRIV_U;
+        s_mpp <= HAS_U ? PRIV_U : PRIV_M;          // least-privileged supported mode
         if (s_mpp != PRIV_M) s_mprv <= 1'b0;
       end else if (sret) begin
         prv  <= {1'b0, spp};
@@ -285,27 +290,28 @@ module kz_csr
           12'h300, 12'h100: begin
             logic m;
             m = (c_addr == 12'h300);
-            sie  <= wval[1];
-            spie <= wval[5];
-            spp  <= wval[8];
-            s_fs <= wval[14:13];
-            s_sum <= wval[18];
-            s_mxr <= wval[19];
+            // fields of modes / extensions that are not built stay 0
+            sie  <= HAS_S && wval[1];
+            spie <= HAS_S && wval[5];
+            spp  <= HAS_S && wval[8];
+            s_fs <= (HAS_S || HAS_F) ? wval[14:13] : 2'b00;
+            s_sum <= HAS_S && wval[18];
+            s_mxr <= HAS_S && wval[19];
             if (m) begin
               mie   <= wval[3];
               mpie  <= wval[7];
               s_mpp <= legal_priv(wval[12:11]);
-              s_mprv <= wval[17];
-              s_tvm <= wval[20];
-              s_tw  <= wval[21];
-              s_tsr <= wval[22];
+              s_mprv <= HAS_U && wval[17];
+              s_tvm <= HAS_S && wval[20];
+              s_tw  <= HAS_U && wval[21];
+              s_tsr <= HAS_S && wval[22];
             end
           end
           12'h302: medeleg <= wval & MEDELEG_MASK;
           12'h303: mideleg <= wval & MIDELEG_MASK;
-          12'h304: mie_r   <= wval & MIE_MASK;
+          12'h304: mie_r   <= wval & MIE_MASK & (HAS_S ? 64'hAAA : 64'h888);
           12'h104: mie_r   <= (mie_r & ~mideleg) | (wval & mideleg & SIE_MASK);
-          12'h344: mip_r   <= (mip_r & ~64'h222) | (wval & 64'h222);
+          12'h344: if (HAS_S) mip_r <= (mip_r & ~64'h222) | (wval & 64'h222);
           12'h144: mip_r   <= (mip_r & ~(mideleg & 64'h2)) | (wval & mideleg & 64'h2);
           12'h305: mtvec   <= (wval[1:0] >= 2'd2) ? {wval[63:2], 2'b00} : wval;
           12'h105: stvec   <= (wval[1:0] >= 2'd2) ? {wval[63:2], 2'b00} : wval;

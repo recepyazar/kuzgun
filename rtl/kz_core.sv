@@ -25,6 +25,7 @@ module kz_core
   output logic [55:0]  dbg_st_addr,
   output logic [63:0]  dbg_st_data,
   output logic [7:0]   dbg_st_mask,
+  output logic         wfi_wait,     // a WFI at the ROB head is waiting (simulation fast-forward)
   output perf_t        perf
 );
   // ======================================================================
@@ -90,7 +91,7 @@ module kz_core
   kz_decode u_dec (
     .clk, .rst_n,
     .fq_valid, .fq, .fq_deq,
-    .fs_off(csr.fs_off),
+    .fs_off(csr.fs_off), .ext_en(EXT_IMPL),
     .flush(flush), .bk_redirect(bk_redirect.valid),
     .dec_redirect,
     .btb_upd(d_btb_upd),
@@ -317,21 +318,25 @@ module kz_core
   // ---------------- MUL / DIV (fed from the R stage of port 0) ----------------
   logic              mul_ev;
   logic [PREG_W-1:0] mul_et;
-  kz_mul u_mul (
-    .clk, .rst_n, .flush,
-    .in_valid(rv[0] && ru[0].fu == FU_MUL), .in_op(ru[0].op[4:0]), .in_word(ru[0].word),
-    .in_a(r_rs1[0]), .in_b(r_rs2[0]), .in_pdst(ru[0].pdst), .in_wen(ru[0].rd_en), .in_rob(ru[0].rob_idx),
-    .out(wbb[WB_MUL]), .early_valid(mul_ev), .early_tag(mul_et)
-  );
+  if (HAS_M) begin : g_muldiv
+    kz_mul u_mul (
+      .clk, .rst_n, .flush,
+      .in_valid(rv[0] && ru[0].fu == FU_MUL), .in_op(ru[0].op[4:0]), .in_word(ru[0].word),
+      .in_a(r_rs1[0]), .in_b(r_rs2[0]), .in_pdst(ru[0].pdst), .in_wen(ru[0].rd_en), .in_rob(ru[0].rob_idx),
+      .out(wbb[WB_MUL]), .early_valid(mul_ev), .early_tag(mul_et)
+    );
+    kz_div u_div (
+      .clk, .rst_n, .flush,
+      .in_valid(rv[0] && ru[0].fu == FU_DIV && !flush), .in_op(ru[0].op[4:0]), .in_word(ru[0].word),
+      .in_a(r_rs1[0]), .in_b(r_rs2[0]), .in_pdst(ru[0].pdst), .in_wen(ru[0].rd_en), .in_rob(ru[0].rob_idx),
+      .busy(div_busy), .out(wbb[WB_DIV])
+    );
+  end else begin : g_no_muldiv               // HAS_M = 0: M instructions are illegal
+    assign wbb[WB_MUL] = '0; assign wbb[WB_DIV] = '0;
+    assign mul_ev = 1'b0; assign mul_et = '0; assign div_busy = 1'b0;
+  end
   assign wk_valid[WB_MUL] = mul_ev;
   assign wk_tag[WB_MUL]   = mul_et;
-
-  kz_div u_div (
-    .clk, .rst_n, .flush,
-    .in_valid(rv[0] && ru[0].fu == FU_DIV && !flush), .in_op(ru[0].op[4:0]), .in_word(ru[0].word),
-    .in_a(r_rs1[0]), .in_b(r_rs2[0]), .in_pdst(ru[0].pdst), .in_wen(ru[0].rd_en), .in_rob(ru[0].rob_idx),
-    .busy(div_busy), .out(wbb[WB_DIV])
-  );
   assign wk_valid[WB_DIV] = wbb[WB_DIV].valid && wbb[WB_DIV].wen;
   assign wk_tag[WB_DIV]   = wbb[WB_DIV].pdst;
 
@@ -434,21 +439,28 @@ module kz_core
     fp_port_en[0] = fpu_r_free;
   end
 
-  kz_iq #(.N(IQ_FP), .P(1)) u_iqf (
-    .clk, .rst_n, .flush(flush), .rob_head(rob_head),
-    .enq_valid(enq_fp), .enq_uop(ds_uop), .enq_rdy(rn_rdy), .free_cnt(iqf_free),
-    .wk_valid, .wk_tag,
-    .port_fu_ok(fp_fu_ok), .port_en(fp_port_en), .iss_valid(fpq_iss_v), .iss_uop(fpq_iss_u)
-  );
+  if (HAS_F) begin : g_fpu
+    kz_iq #(.N(IQ_FP), .P(1)) u_iqf (
+      .clk, .rst_n, .flush(flush), .rob_head(rob_head),
+      .enq_valid(enq_fp), .enq_uop(ds_uop), .enq_rdy(rn_rdy), .free_cnt(iqf_free),
+      .wk_valid, .wk_tag,
+      .port_fu_ok(fp_fu_ok), .port_en(fp_port_en), .iss_valid(fpq_iss_v), .iss_uop(fpq_iss_u)
+    );
 
-  kz_fpu u_fpu (
-    .clk, .rst_n, .flush,
-    .iss_valid(fpq_iss_v[0]), .iss_uop(fpq_iss_u[0]), .r_free(fpu_r_free),
-    .r_valid(fpu_r_valid), .r_uop(fpu_r_uop),
-    .r_a(rd_op(fpu_r_uop.prs1)), .r_b(rd_op(fpu_r_uop.prs2)), .r_c(rd_op(fpu_r_uop.prs3)),
-    .frm(csr.frm),
-    .wb(wbb[WB_FPU]), .cmpl(cmpl[INT_PORTS + 4])
-  );
+    kz_fpu u_fpu (
+      .clk, .rst_n, .flush,
+      .iss_valid(fpq_iss_v[0]), .iss_uop(fpq_iss_u[0]), .r_free(fpu_r_free),
+      .r_valid(fpu_r_valid), .r_uop(fpu_r_uop),
+      .r_a(rd_op(fpu_r_uop.prs1)), .r_b(rd_op(fpu_r_uop.prs2)), .r_c(rd_op(fpu_r_uop.prs3)),
+      .frm(csr.frm),
+      .wb(wbb[WB_FPU]), .cmpl(cmpl[INT_PORTS + 4])
+    );
+  end else begin : g_no_fpu                  // HAS_F = 0: FP instructions are illegal
+    assign iqf_free = ($clog2(IQ_FP)+1)'(IQ_FP);
+    assign fpq_iss_v[0] = 1'b0; assign fpq_iss_u[0] = '0;
+    assign fpu_r_free = 1'b1; assign fpu_r_valid = 1'b0; assign fpu_r_uop = '0;
+    assign wbb[WB_FPU] = '0; assign cmpl[INT_PORTS + 4] = '0;
+  end
   assign wk_valid[WB_FPU] = wbb[WB_FPU].valid && wbb[WB_FPU].wen;
   assign wk_tag[WB_FPU]   = wbb[WB_FPU].pdst;
 
@@ -653,6 +665,7 @@ module kz_core
   assign wk_valid[WB_SYS] = wbb[WB_SYS].valid;
   assign wk_tag[WB_SYS]   = wbb[WB_SYS].pdst;
 
+  assign wfi_wait = hd_valid[0] && hd[0].uop.fu == FU_SYS && hd[0].uop.op == SYS_WFI && !hd[0].uop.exc && !cvec[0];
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) wfi_cnt <= '0;
     else if (hd_valid[0] && hd[0].uop.fu == FU_SYS && hd[0].uop.op == SYS_WFI && !cvec[0] && !flush) wfi_cnt <= wfi_cnt + 1'b1;

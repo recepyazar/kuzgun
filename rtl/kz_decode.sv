@@ -23,6 +23,7 @@ module kz_decode
   output logic [DEC_CW-1:0] fq_deq,
   // CSR state
   input  logic              fs_off,
+  input  ext_en_t           ext_en,         // enabled extensions (build and misa)
   // control
   input  logic              flush,          // commit flush (any)
   input  logic              bk_redirect,    // early mispredict redirect from execute
@@ -56,7 +57,7 @@ module kz_decode
       .rvc(isrvc[i]),
       .rvc_illegal(isrvc[i] && exill[i]),
       .fetch_exc(fq[i].exc), .fetch_cause(fq[i].cause), .fetch_tval(fq[i].tval),
-      .fs_off(fs_off),
+      .fs_off(fs_off), .ext_en(ext_en),
       .uop(du[i])
     );
   end

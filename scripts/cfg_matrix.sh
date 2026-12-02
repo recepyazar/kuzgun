@@ -5,7 +5,7 @@
 # a short fuzz campaign and CoreMark.  Correctness must not depend on the
 # configuration, so every line must come out with MISMATCH=0.
 # usage: scripts/cfg_matrix.sh <list> [out.log]
-# env:   FUZZ (seeds per configuration, default 60), BJOBS (parallel builds, default 2),
+# env:   FUZZ (seeds per configuration, default 60), FUZZ_SEED (first seed, default 30000), BJOBS (parallel builds, default 2),
 #        MEMBENCH=1 (also the memory microbenchmarks, long)
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,7 +30,7 @@ while read -r cfg defs; do
   fi
   tag=$(printf '%s %s' "$cfg" "$defs" | md5sum | cut -c1-8)
   rm -rf "build/fuzz_m_$tag"
-  echo "  $(OUT=build/fuzz_m_$tag JOBS=3 scripts/fuzz.sh "$S" "${FUZZ:-60}" 30000 | tail -1)" >> "$LOG"
+  echo "  $(OUT=build/fuzz_m_$tag JOBS=3 scripts/fuzz.sh "$S" "${FUZZ:-60}" "${FUZZ_SEED:-30000}" | tail -1)" >> "$LOG"
   echo "  coremark: $("$S" +elf=build/bench/coremark.riscv +uart-quiet 2>&1 | grep -oE 'IPC=[0-9.]+|accuracy=[0-9.]+%' | tr '\n' ' ')" >> "$LOG"
 done < build/.cfg_matrix.lst
 grep -c "MISMATCH=[1-9]" "$LOG" | sed 's/^/configurations with mismatches: /' >> "$LOG"

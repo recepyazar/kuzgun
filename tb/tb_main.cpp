@@ -8,6 +8,8 @@
 #include <vector>
 #include <fstream>
 #include <elf.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include "Vkz_soc.h"
 #include "verilated.h"
 #include "cosim_spike.h"
@@ -21,6 +23,7 @@ static uint64_t DRAM_SIZE = 256ull << 20;
 static std::vector<uint8_t> dram;
 static FILE *trace_fp = nullptr;
 static bool uart_quiet = false;
+static bool uart_rx = false;         // +uart-rx: terminal input goes to the UART receiver
 
 static inline bool in_dram(uint64_t a) { return a >= DRAM_BASE && a < DRAM_BASE + DRAM_SIZE; }
 
@@ -119,8 +122,32 @@ extern "C" void kz_finish(int code) {
 }
 static uint64_t g_cyc = 0;          // current cycle (for +uart-ts / +trace-cyc)
 static bool cosim_on = false;       // +cosim: lock-step comparison against Spike
+// ISA / privilege modes of this build (reported by kz_soc through kz_cfg_isa)
+static std::string g_isa = "rv64gcb_zicntr", g_priv = "MSU";
+extern "C" void kz_cfg_isa(long long misa, int zba, int zbb, int zbs) {
+  uint64_t m = (uint64_t)misa;
+  g_isa = "rv64i";
+  for (char e : std::string("mafdc")) if (m >> (e - 'a') & 1) g_isa += e;
+  if (zba && zbb && zbs) g_isa += "b";           // misa.B
+  g_isa += "_zicsr_zifencei_zicntr";
+  if (!(zba && zbb && zbs)) {
+    if (zba) g_isa += "_zba";
+    if (zbb) g_isa += "_zbb";
+    if (zbs) g_isa += "_zbs";
+  }
+  g_priv = "M";
+  if (m >> ('s' - 'a') & 1) g_priv += "S";
+  if (m >> ('u' - 'a') & 1) g_priv += "U";
+}
 static bool trace_cyc = false;      // +trace-cyc: prefix commit-log lines with the cycle (debug only)
 static bool uart_ts = false, uart_bol = true;
+// non-blocking read of one byte from stdin (Enter -> CR, as a serial terminal sends)
+extern "C" int kz_uart_getc() {
+  if (!uart_rx) return -1;
+  unsigned char c;
+  if (read(0, &c, 1) != 1) return -1;
+  return c == '\n' ? '\r' : c;
+}
 extern "C" void kz_uart_putc(char c) {
   if (uart_quiet) return;
   if (uart_ts && uart_bol) printf("[%11llu] ", (unsigned long long)g_cyc);
@@ -199,7 +226,7 @@ int main(int argc, char **argv) {
   const char *trace = nullptr;
   const char *dtb_path = nullptr;
   std::vector<std::string> loads;            // +load=<file>@<addr>: raw file into DRAM (e.g. an initrd)
-  const char *cosim_isa = "rv64gcb_zicntr";  // +cosim-isa=<Spike ISA string>
+  const char *cosim_isa = nullptr;            // +cosim-isa=<Spike ISA string> (default: from the build)
   const char *cov_path = "coverage.dat";   // +cov=<file> (coverage builds: make cov)
   uint64_t max_cycles = 20000000;
   bool quiet = false;
@@ -212,6 +239,7 @@ int main(int argc, char **argv) {
     else if (a.rfind("+max-cycles=", 0) == 0) max_cycles = strtoull(argv[i] + 12, nullptr, 0);
     else if (a == "+quiet") quiet = true;
     else if (a == "+uart-quiet") uart_quiet = true;
+    else if (a == "+uart-rx") uart_rx = true;
     else if (a == "+uart-ts") uart_ts = true;
     else if (a == "+trace-cyc") trace_cyc = true;
     else if (a == "+cosim") cosim_on = true;
@@ -220,6 +248,7 @@ int main(int argc, char **argv) {
     else if (a.rfind("+cov=", 0) == 0) cov_path = argv[i] + 5;
     else if (a.rfind("+progress=", 0) == 0) progress = strtoull(argv[i] + 10, nullptr, 0);
   }
+  if (uart_rx) fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
   if (!elf) { fprintf(stderr, "usage: %s +elf=<file> [+trace=<file>] [+max-cycles=N]\n", argv[0]); return 2; }
   dram.assign(DRAM_SIZE, 0);
   ElfInfo info = load_elf(elf);
@@ -242,11 +271,16 @@ int main(int argc, char **argv) {
     memcpy(&dram[addr - DRAM_BASE], d.data(), d.size());
   }
   brom_init(info.entry, dtb);
-  if (cosim_on) cosim_init(dram.data(), DRAM_BASE, DRAM_SIZE, brom.data(), BROM_BASE, brom.size(), cosim_isa);
   if (trace) trace_fp = fopen(trace, "w");
 
   auto *top = new Vkz_soc;
   top->clk = 0; top->rst_n = 0;
+  top->eval();                         // initial blocks: kz_cfg_isa() reports the build's ISA
+  if (cosim_on) {
+    std::string isa = cosim_isa ? cosim_isa : g_isa;
+    fprintf(stderr, "[cosim] Spike ISA %s, privilege %s\n", isa.c_str(), g_priv.c_str());
+    cosim_init(dram.data(), DRAM_BASE, DRAM_SIZE, brom.data(), BROM_BASE, brom.size(), isa.c_str(), g_priv.c_str());
+  }
   // hold reset for 4096 cycles: the branch predictor initialises its SRAM
   // arrays (one row per cycle) while reset is asserted
   for (int i = 0; i < 2 * 4096; i++) { top->clk = !top->clk; top->eval(); }

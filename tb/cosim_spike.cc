@@ -217,20 +217,21 @@ bool check_trap_state(uint64_t epc, uint64_t cause, uint64_t tval, bool irq, cha
 }  // namespace
 
 bool cosim_init(const uint8_t *dram, uint64_t dram_base, uint64_t dram_size,
-                const uint8_t *brom, uint64_t brom_base, uint64_t brom_size, const char *isa) {
+                const uint8_t *brom, uint64_t brom_base, uint64_t brom_size, const char *isa,
+                const char *priv) {
   g_mem = new Mem;
   g_mem->dram_base = dram_base;
   g_mem->brom_base = brom_base;
   g_mem->dram.assign((const char *)dram, (const char *)dram + dram_size);
   g_mem->brom.assign((const char *)brom, (const char *)brom + brom_size);
   g_mem->cfg.isa = isa;
-  g_mem->cfg.priv = "MSU";
+  g_mem->cfg.priv = priv;
   g_mem->cfg.trigger_count = 0;
   g_mem->cfg.wfi_as_nop = true;     // Kuzgun's WFI commits once it stops waiting
   g_mem->cfg.mem_layout = {mem_cfg_t(dram_base, dram_size)};
-  g_p = new processor_t(isa, "MSU", &g_mem->cfg, g_mem, 0, false, fopen("/dev/null", "w"), std::cerr);
+  g_p = new processor_t(isa, priv, &g_mem->cfg, g_mem, 0, false, fopen("/dev/null", "w"), std::cerr);
   g_mem->harts[0] = g_p;
-  g_p->set_max_vaddr_bits(39);     // Kuzgun: Sv39 (sim_t would take this from the device tree)
+  g_p->set_max_vaddr_bits(strchr(priv, 'S') ? 39 : 0);   // Kuzgun: Sv39 with S mode, else no MMU
   g_p->enable_log_commits();
   g_p->reset();
   g_misa = g_p->get_state()->misa->read();

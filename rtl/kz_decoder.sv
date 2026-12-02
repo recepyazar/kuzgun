@@ -11,6 +11,7 @@ module kz_decoder
   input  logic [5:0]  fetch_cause,
   input  logic [63:0] fetch_tval,
   input  logic        fs_off,       // mstatus.FS == Off -> FP illegal
+  input  ext_en_t     ext_en,       // extensions present and enabled (misa)
   output uop_t        uop
 );
   logic [6:0] opc;
@@ -372,6 +373,24 @@ module kz_decoder
     endcase
 
     if (is_fp && fs_off) illegal = 1'b1;
+    // extensions that are not built or are disabled in misa
+    if (!illegal) begin
+      logic is_d;
+      is_d = is_fp && (uop.fp_srcfmt == FMT_D || uop.fp_dstfmt == FMT_D ||
+                       (uop.fu == FU_MEM && uop.msize == 2'd3));
+      if ((uop.fu == FU_MUL || uop.fu == FU_DIV) && !ext_en.m) illegal = 1'b1;
+      if (uop.fu == FU_MEM && (uop.op == MEM_LR || uop.op == MEM_SC || uop.op == MEM_AMO) && !ext_en.a)
+        illegal = 1'b1;
+      if (is_fp && !ext_en.f) illegal = 1'b1;
+      if (is_d && !ext_en.d) illegal = 1'b1;
+      if (uop.fu == FU_ALU) begin
+        if ((uop.op inside {ALU_SH1ADD, ALU_SH2ADD, ALU_SH3ADD} || uop.zext_a) && !ext_en.zba) illegal = 1'b1;
+        if (uop.op >= ALU_ANDN && uop.op <= ALU_REV8 && !ext_en.zbb) illegal = 1'b1;
+        if (uop.op >= ALU_BCLR && uop.op <= ALU_BSET && !ext_en.zbs) illegal = 1'b1;
+      end
+      if (rvc && !ext_en.c) illegal = 1'b1;
+      if (uop.fu == FU_SYS && (uop.op == SYS_SRET || uop.op == SYS_SFENCE) && !HAS_S) illegal = 1'b1;
+    end
     if (rvc_illegal)     illegal = 1'b1;
     // x0 never a real source
     if (!uop.rs1_fp && uop.rs1 == 5'd0) uop.rs1_en = 1'b0;
