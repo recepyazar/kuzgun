@@ -22,10 +22,27 @@ CRT_V=18.1.3 MUSL_V=1.2.5 BB_V=1.37.0
 ARCH="--target=riscv64-linux-musl -march=rv64gc -mabi=lp64d"
 mkdir -p "$DL" "$SYSROOT"
 
-fetch() { [ -f "$DL/$2" ] || { curl -fsSL -o "$DL/$2.part" "$1" && mv "$DL/$2.part" "$DL/$2"; }; }
-fetch https://github.com/llvm/llvm-project/releases/download/llvmorg-$CRT_V/compiler-rt-$CRT_V.src.tar.xz compiler-rt-$CRT_V.src.tar.xz
-fetch https://musl.libc.org/releases/musl-$MUSL_V.tar.gz musl-$MUSL_V.tar.gz
-fetch https://busybox.net/downloads/busybox-$BB_V.tar.bz2 busybox-$BB_V.tar.bz2
+# fetch <file> <sha256> <url>...: first mirror that answers, checked against the hash
+fetch() {
+  local f=$1 sum=$2 u; shift 2
+  if [ ! -f "$DL/$f" ]; then
+    for u in "$@"; do
+      curl -fsSL --connect-timeout 20 --retry 2 -o "$DL/$f.part" "$u" && mv "$DL/$f.part" "$DL/$f" && break
+      echo "download failed: $u"
+    done
+  fi
+  echo "$sum  $DL/$f" | sha256sum -c --quiet || { rm -f "$DL/$f"; echo "checksum mismatch: $f"; exit 1; }
+}
+fetch compiler-rt-$CRT_V.src.tar.xz 9a7df9300413696b0c4f7ff1e2729cb82aca375f35c05d698c44f26a4edf1c27 \
+  https://github.com/llvm/llvm-project/releases/download/llvmorg-$CRT_V/compiler-rt-$CRT_V.src.tar.xz
+fetch musl-$MUSL_V.tar.gz a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4 \
+  https://musl.libc.org/releases/musl-$MUSL_V.tar.gz \
+  https://distfiles.alpinelinux.org/distfiles/v3.21/musl-$MUSL_V.tar.gz
+# busybox.net is often unreachable from CI runners: Debian / Alpine carry the same tarball
+fetch busybox-$BB_V.tar.bz2 3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4 \
+  https://busybox.net/downloads/busybox-$BB_V.tar.bz2 \
+  https://deb.debian.org/debian/pool/main/b/busybox/busybox_$BB_V.orig.tar.bz2 \
+  https://distfiles.alpinelinux.org/distfiles/v3.21/busybox-$BB_V.tar.bz2
 
 # 1. compiler-rt builtins (host clang ships none for riscv64)
 RT=$SYSROOT/lib/libclang_rt.builtins-riscv64.a
