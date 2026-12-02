@@ -1,11 +1,26 @@
+# Build outputs
 build/
 build_*/
+site/
 *.log
-!docs/linux_boot.log
-tools/bp_ref/bp_ref
+!docs/*/linux_boot.log
 sw/linux/init
-tools/src/
-tools/install/
 formal/*/*_bmc/
 formal/*/*_prove*/
 formal/*/iq/
+tools/bp_ref/bp_ref
+
+# Project-local tools, downloaded sources, PDKs (scripts/setup_tools.sh,
+# scripts/ci/fetch_sources.sh, volare)
+tools/src/
+tools/install/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+__pycache__/
+*.pyc
+.cache/
