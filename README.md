@@ -1,12 +1,21 @@
 # Kuzgun — RV64GCB out-of-order RISC-V core
 
+[![CI](https://github.com/recepyazar/kuzgun/actions/workflows/ci.yml/badge.svg)](https://github.com/recepyazar/kuzgun/actions/workflows/ci.yml)
+[![Nightly](https://github.com/recepyazar/kuzgun/actions/workflows/nightly.yml/badge.svg)](https://github.com/recepyazar/kuzgun/actions/workflows/nightly.yml)
+[![Docs](https://github.com/recepyazar/kuzgun/actions/workflows/docs.yml/badge.svg)](https://recepyazar.github.io/kuzgun/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+**Documentation: [recepyazar.github.io/kuzgun](https://recepyazar.github.io/kuzgun/en/)** ·
+**Türkçe: [recepyazar.github.io/kuzgun/tr](https://recepyazar.github.io/kuzgun/tr/)**
+
 Kuzgun is a superscalar out-of-order RV64GCB (RV64GC + Zba/Zbb/Zbs) core in
 SystemVerilog, built
 around a reference-grade **TAGE-SC-L** direction predictor plus an
 **ITTAGE** indirect-target predictor.  It supports M/S/U privilege and Sv39
 virtual memory and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.
 
-* Widths are parameterized: 1-, 2- and 4-wide presets (`CFG=1W|2W|4W`)
+* Widths are parameterized: 1-, 2- and 4-wide presets (`CFG=1W|2W|4W`),
+  plus `MIN` (smallest Linux-capable core) and `TINY` (M-mode only)
 * Unified int/FP physical register file, 64-entry ROB (2W), early wakeup,
   full bypass network
 * Memory hierarchy: non-blocking 16 KiB I$ (8 fills in flight, next-line
@@ -20,7 +29,9 @@ virtual memory and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.
   load-to-use) without replay
 * FPU: OpenHW/PULP [CVFPU (fpnew)](https://github.com/openhwgroup/cvfpu),
   vendored in `third_party/cvfpu`
-* Verified commit-for-commit against Spike on riscv-tests
+* Verified in lock-step against Spike (every commit, trap and store),
+  including a full Linux boot and busybox user space; nightly fuzzing and
+  stress in CI
 
 Every structure and predictor is a build knob (`make sim CFG=2W DEFS="-DKZ_BP_DIR=2 -DKZ_BTB_ENTRIES=0"`, see [docs/en/configuration.md](docs/en/configuration.md)).
 See [docs/en/ARCHITECTURE.md](docs/en/ARCHITECTURE.md) for the microarchitecture and
