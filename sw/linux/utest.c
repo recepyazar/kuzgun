@@ -212,12 +212,13 @@ static void t_shared(void) {
 }
 
 /* ---------------------------------------------------------------- exec */
+static const char *self = "/init";    /* this program's path (argv[0]) */
 static void t_exec(void) {
   i64 pid = fork_();
   if (pid == 0) {
-    const char *argv[] = { "/init", "exec-child", 0 };
+    const char *argv[] = { self, "exec-child", 0 };
     const char *envp[] = { 0 };
-    S3(SYS_execve, "/init", argv, envp);
+    S3(SYS_execve, self, argv, envp);
     die(1);
   }
   result("exec", waitpid_(pid) == 42);
@@ -248,6 +249,7 @@ static void t_sleep(void) {
 
 int cmain(i64 argc, char **argv) {
   if (argc > 1 && streq(argv[1], "exec-child")) die(42);
+  if (argc > 0 && argv[0][0] == '/') self = argv[0];
   out("\n[utest] Kuzgun user-space tests\n");
   t_fork();
   t_pipe();
@@ -260,6 +262,7 @@ int cmain(i64 argc, char **argv) {
   t_sleep();
   out(fails ? "[utest] FAILED: " : "[utest] ALL PASS\n");
   if (fails) { outu((u64)fails); out(" test(s)\n"); }
+  if (S0(SYS_getpid) != 1) die(fails ? 1 : 0);   /* started from a shell */
   S3(SYS_ioctl, 1, TCSBRK, 1);
   { i64 ts[2] = { 0, 100000000 }; S2(SYS_nanosleep, ts, 0); }
   S4(SYS_reboot, 0xfee1dead, 672274793, 0x4321fedc, 0);   /* power off */

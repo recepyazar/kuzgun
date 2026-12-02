@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# Build the Linux user-space stress test as an external initrd:
-#   <out>/utest          static /init (sw/linux/utest.c)
-#   <out>/utest.cpio     newc archive with /init, /dev/console, /proc
-#   <out>/utest.dtb      kuzgun.dts with /chosen linux,initrd-start/end
-# run: Vkz_soc +elf=<fw_payload.elf> +dtb=<out>/utest.dtb +load=<out>/utest.cpio@0x8f000000 [+cosim]
+# Build the Linux user-space programs as external initrds (no kernel rebuild:
+# the kernel unpacks the external initrd over its built-in one):
+#   <out>/utest.cpio + utest.dtb   /init = sw/linux/utest.c (self-checking
+#                                  stress tests, powers off at the end)
+#   <out>/kush.cpio  + kush.dtb    /init = sw/linux/kush.c (tiny interactive
+#                                  shell), /utest included
+# run:   Vkz_soc +elf=<fw_payload.elf> +dtb=<out>/utest.dtb +load=<out>/utest.cpio@0x8f000000 [+cosim]
+#        Vkz_soc +elf=<fw_payload.elf> +dtb=<out>/kush.dtb +load=<out>/kush.cpio@0x8f000000 +uart-rx
 # usage: scripts/build_utest.sh <out dir>
 set -e
 OUT=$(mkdir -p "${1:?out dir}" && cd "$1" && pwd)
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 BASE=0x8f000000
-clang --target=riscv64-unknown-linux-gnu -march=rv64gc_zba_zbb_zbs -mabi=lp64d -O2 -static -nostdlib \
-  -ffreestanding -fno-stack-protector -fno-builtin -fuse-ld=lld "$HERE/sw/linux/utest.c" -o "$OUT/utest"
-python3 - "$OUT/utest" "$OUT/utest.cpio" <<'PY'
-import os, sys
+for p in utest kush; do
+  clang --target=riscv64-unknown-linux-gnu -march=rv64gc_zba_zbb_zbs -mabi=lp64d -O2 -static -nostdlib \
+    -ffreestanding -fno-stack-protector -fno-builtin -fuse-ld=lld "$HERE/sw/linux/$p.c" -o "$OUT/$p"
+done
+# newc cpio: <archive> <init program> [<extra name>=<file> ...]
+mkcpio() {
+python3 - "$@" <<'PY'
+import sys
 def ent(name, mode, data=b"", rdev=(0, 0)):
     nm = name.encode() + b"\0"
     h = "070701" + "".join("%08x" % v for v in (
@@ -21,15 +28,23 @@ def ent(name, mode, data=b"", rdev=(0, 0)):
     b += b"\0" * (-len(b) % 4)
     b += data + b"\0" * (-len(data) % 4)
     return b
-init = open(sys.argv[1], "rb").read()
 arc = (ent("dev", 0o040755) + ent("dev/console", 0o020600, rdev=(5, 1)) + ent("proc", 0o040755) +
-       ent("init", 0o100755, init) + ent("TRAILER!!!", 0))
-open(sys.argv[2], "wb").write(arc)
+       ent("init", 0o100755, open(sys.argv[2], "rb").read()))
+for extra in sys.argv[3:]:
+    name, path = extra.split("=", 1)
+    arc += ent(name, 0o100755, open(path, "rb").read())
+arc += ent("TRAILER!!!", 0)
+open(sys.argv[1], "wb").write(arc)
 PY
-SZ=$(stat -c %s "$OUT/utest.cpio")
-END=$(printf "0x%x" $((BASE + SZ)))
-sed "s#bootargs = \"\\([^\"]*\\)\";#bootargs = \"\\1 rdinit=/init\";\n    linux,initrd-start = <0x0 $BASE>;\n    linux,initrd-end = <0x0 $END>;#" \
-  "$HERE/sw/linux/kuzgun.dts" > "$OUT/utest.dts"
-dtc -q -I dts -O dtb -o "$OUT/utest.dtb" "$OUT/utest.dts"
-grep -A4 "chosen" "$OUT/utest.dts" | head -5
-echo "initrd $SZ bytes at $BASE"
+}
+mkcpio "$OUT/utest.cpio" "$OUT/utest"
+mkcpio "$OUT/kush.cpio" "$OUT/kush" "utest=$OUT/utest"
+# device tree with the initrd range in /chosen
+for p in utest kush; do
+  SZ=$(stat -c %s "$OUT/$p.cpio")
+  END=$(printf "0x%x" $((BASE + SZ)))
+  sed "s#bootargs = \"\\([^\"]*\\)\";#bootargs = \"\\1 rdinit=/init\";\n    linux,initrd-start = <0x0 $BASE>;\n    linux,initrd-end = <0x0 $END>;#" \
+    "$HERE/sw/linux/kuzgun.dts" > "$OUT/$p.dts"
+  dtc -q -I dts -O dtb -o "$OUT/$p.dtb" "$OUT/$p.dts"
+  echo "$p: initrd $SZ bytes at $BASE"
+done
