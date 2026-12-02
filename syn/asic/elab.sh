@@ -16,6 +16,7 @@ tools/install/bin/yosys -q -l "$OUT/elab.log" -p "
     $SYN_INC $SRCS syn/asic/kz_core_asic.sv
   hierarchy -top kz_core_asic
   proc; flatten; opt_clean
+  bwmuxmap; bmuxmap; demuxmap; opt_clean   # cell types older Yosys (OpenLane) does not know
   write_verilog -noattr $OUT/kz_core_asic.v
 "
 echo "$OUT/kz_core_asic.v: $(wc -l < "$OUT/kz_core_asic.v") lines, $(grep -c '^\s*\(input\|output\)' "$OUT/kz_core_asic.v") port declarations"
