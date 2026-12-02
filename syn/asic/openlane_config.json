@@ -1,0 +1,13 @@
+{
+  "DESIGN_NAME": "kz_core_asic",
+  "VERILOG_FILES": "dir::src/kz_core_asic.v",
+  "CLOCK_PORT": "clk",
+  "CLOCK_PERIOD": 25,
+  "FP_SIZING": "relative",
+  "FP_CORE_UTIL": 40,
+  "PL_TARGET_DENSITY_PCT": 50,
+  "RUN_LINTER": false,
+  "SYNTH_HIERARCHY_MODE": "flatten",
+  "GRT_ALLOW_CONGESTION": true,
+  "MAX_FANOUT_CONSTRAINT": 16
+}
