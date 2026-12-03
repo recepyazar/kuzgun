@@ -8,6 +8,8 @@
 **Documentation: [recepyazar.github.io/kuzgun](https://recepyazar.github.io/kuzgun/en/)** ·
 **Türkçe: [recepyazar.github.io/kuzgun/tr](https://recepyazar.github.io/kuzgun/tr/)**
 
+![Kuzgun overview: fetch, decode and prediction, rename, issue, execute, commit; L1, L2, DRAM](docs/img/overview.svg)
+
 Kuzgun is a superscalar out-of-order RV64GCB (RV64GC + Zba/Zbb/Zbs) core in
 SystemVerilog, built
 around a reference-grade **TAGE-SC-L** direction predictor plus an
@@ -35,7 +37,7 @@ virtual memory and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.
 
 Every structure and predictor is a build knob (`make sim CFG=2W DEFS="-DKZ_BP_DIR=2 -DKZ_BTB_ENTRIES=0"`, see [docs/en/configuration.md](docs/en/configuration.md)).
 See [docs/en/ARCHITECTURE.md](docs/en/ARCHITECTURE.md) for the microarchitecture and
-[docs/en/PIPELINE.md](docs/en/PIPELINE.md) for a block diagram and cycle-by-cycle stage chart.
+[docs/en/PIPELINE.md](docs/en/PIPELINE.md) for the cycle-by-cycle pipeline diagram (stages, pipeline registers, redirect and single-cycle loops).
 The documentation site (English / Türkçe) is built from `docs/` with Zensical:
 `tools/install/venv/bin/zensical serve` (see docs/README.md).
 
@@ -91,6 +93,8 @@ streams, no sub programs, M-mode boot only (each of these hangs or fails in
 the Python generator), ~2000 instructions per program.
 
 ### Performance (IPC, default memory system: 100-cycle DRAM, L2, non-blocking I$ and D$, prefetchers)
+![IPC per benchmark for 1W, 2W and 4W](docs/img/ipc.svg)
+
 | Benchmark | 1W | 2W | 4W |
 |---|---|---|---|
 | CoreMark   | 0.94 | 1.57 | 2.01 |

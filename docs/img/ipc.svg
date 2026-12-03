@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" width="760" height="330" role="img" aria-label="Instructions per cycle per benchmark for the 1W, 2W and 4W presets">
+<style>.s{fill:#fff}.t{font:600 15px sans-serif;fill:#191919}.st{font:12px sans-serif;fill:#666}.ax{font:11px sans-serif;fill:#666}.gx{stroke:#e7e7e7;stroke-width:1}.bl{stroke:#c2c2c2;stroke-width:1}.cat{font:12px sans-serif;fill:#191919}.c0{fill:#257de0}.c1{fill:#f47230}.c2{fill:#00b894}@media (prefers-color-scheme: dark){.s{fill:#191919}.t,.cat{fill:#efefef}.st,.ax{fill:#9c9c9c}.gx{stroke:#303030}.bl{stroke:#474747}.c0{fill:#338ced}.c1{fill:#e76624}.c2{fill:#00a888}}</style>
+<rect width="760" height="330" rx="8" class="s"/>
+<text x="52" y="26" class="t">Instructions per cycle by preset</text>
+<text x="52" y="44" class="st">simulation, 100-cycle DRAM, L2 and prefetchers on</text>
+<rect x="444" y="17" width="12" height="12" rx="3" class="c0"/>
+<text x="462" y="27" class="st">1W</text>
+<rect x="502" y="17" width="12" height="12" rx="3" class="c1"/>
+<text x="520" y="27" class="st">2W (default)</text>
+<rect x="640" y="17" width="12" height="12" rx="3" class="c2"/>
+<text x="658" y="27" class="st">4W</text>
+<line x1="52" x2="744" y1="284.0" y2="284.0" class="bl"/>
+<text x="44" y="288.0" class="ax" text-anchor="end">0</text>
+<line x1="52" x2="744" y1="212.7" y2="212.7" class="gx"/>
+<text x="44" y="216.7" class="ax" text-anchor="end">1</text>
+<line x1="52" x2="744" y1="141.3" y2="141.3" class="gx"/>
+<text x="44" y="145.3" class="ax" text-anchor="end">2</text>
+<line x1="52" x2="744" y1="70.0" y2="70.0" class="gx"/>
+<text x="44" y="74.0" class="ax" text-anchor="end">3</text>
+<path d="M74.7,284.0 L74.7,220.9 Q74.7,216.9 78.7,216.9 L92.7,216.9 Q96.7,216.9 96.7,220.9 L96.7,284.0 Z" class="c0"><title>CoreMark 1W: IPC 0.94</title></path>
+<path d="M98.7,284.0 L98.7,176.0 Q98.7,172.0 102.7,172.0 L116.7,172.0 Q120.7,172.0 120.7,176.0 L120.7,284.0 Z" class="c1"><title>CoreMark 2W (default): IPC 1.57</title></path>
+<path d="M122.7,284.0 L122.7,144.6 Q122.7,140.6 126.7,140.6 L140.7,140.6 Q144.7,140.6 144.7,144.6 L144.7,284.0 Z" class="c2"><title>CoreMark 4W: IPC 2.01</title></path>
+<text x="109.7" y="304" class="cat" text-anchor="middle">CoreMark</text>
+<path d="M190.0,284.0 L190.0,220.2 Q190.0,216.2 194.0,216.2 L208.0,216.2 Q212.0,216.2 212.0,220.2 L212.0,284.0 Z" class="c0"><title>Dhrystone 1W: IPC 0.95</title></path>
+<path d="M214.0,284.0 L214.0,170.3 Q214.0,166.3 218.0,166.3 L232.0,166.3 Q236.0,166.3 236.0,170.3 L236.0,284.0 Z" class="c1"><title>Dhrystone 2W (default): IPC 1.65</title></path>
+<path d="M238.0,284.0 L238.0,163.2 Q238.0,159.2 242.0,159.2 L256.0,159.2 Q260.0,159.2 260.0,163.2 L260.0,284.0 Z" class="c2"><title>Dhrystone 4W: IPC 1.75</title></path>
+<text x="225.0" y="304" class="cat" text-anchor="middle">Dhrystone</text>
+<path d="M305.3,284.0 L305.3,220.9 Q305.3,216.9 309.3,216.9 L323.3,216.9 Q327.3,216.9 327.3,220.9 L327.3,284.0 Z" class="c0"><title>multiply 1W: IPC 0.94</title></path>
+<path d="M329.3,284.0 L329.3,161.7 Q329.3,157.7 333.3,157.7 L347.3,157.7 Q351.3,157.7 351.3,161.7 L351.3,284.0 Z" class="c1"><title>multiply 2W (default): IPC 1.77</title></path>
+<path d="M353.3,284.0 L353.3,106.8 Q353.3,102.8 357.3,102.8 L371.3,102.8 Q375.3,102.8 375.3,106.8 L375.3,284.0 Z" class="c2"><title>multiply 4W: IPC 2.54</title></path>
+<text x="340.3" y="304" class="cat" text-anchor="middle">multiply</text>
+<path d="M420.7,284.0 L420.7,232.4 Q420.7,228.4 424.7,228.4 L438.7,228.4 Q442.7,228.4 442.7,232.4 L442.7,284.0 Z" class="c0"><title>qsort 1W: IPC 0.78</title></path>
+<path d="M444.7,284.0 L444.7,203.1 Q444.7,199.1 448.7,199.1 L462.7,199.1 Q466.7,199.1 466.7,203.1 L466.7,284.0 Z" class="c1"><title>qsort 2W (default): IPC 1.19</title></path>
+<path d="M468.7,284.0 L468.7,186.7 Q468.7,182.7 472.7,182.7 L486.7,182.7 Q490.7,182.7 490.7,186.7 L490.7,284.0 Z" class="c2"><title>qsort 4W: IPC 1.42</title></path>
+<text x="455.7" y="304" class="cat" text-anchor="middle">qsort</text>
+<path d="M536.0,284.0 L536.0,239.5 Q536.0,235.5 540.0,235.5 L554.0,235.5 Q558.0,235.5 558.0,239.5 L558.0,284.0 Z" class="c0"><title>spmv 1W: IPC 0.68</title></path>
+<path d="M560.0,284.0 L560.0,223.1 Q560.0,219.1 564.0,219.1 L578.0,219.1 Q582.0,219.1 582.0,223.1 L582.0,284.0 Z" class="c1"><title>spmv 2W (default): IPC 0.91</title></path>
+<path d="M584.0,284.0 L584.0,220.2 Q584.0,216.2 588.0,216.2 L602.0,216.2 Q606.0,216.2 606.0,220.2 L606.0,284.0 Z" class="c2"><title>spmv 4W: IPC 0.95</title></path>
+<text x="571.0" y="304" class="cat" text-anchor="middle">spmv</text>
+<path d="M651.3,284.0 L651.3,242.3 Q651.3,238.3 655.3,238.3 L669.3,238.3 Q673.3,238.3 673.3,242.3 L673.3,284.0 Z" class="c0"><title>median 1W: IPC 0.64</title></path>
+<path d="M675.3,284.0 L675.3,227.4 Q675.3,223.4 679.3,223.4 L693.3,223.4 Q697.3,223.4 697.3,227.4 L697.3,284.0 Z" class="c1"><title>median 2W (default): IPC 0.85</title></path>
+<path d="M699.3,284.0 L699.3,222.4 Q699.3,218.4 703.3,218.4 L717.3,218.4 Q721.3,218.4 721.3,222.4 L721.3,284.0 Z" class="c2"><title>median 4W: IPC 0.92</title></path>
+<text x="686.3" y="304" class="cat" text-anchor="middle">median</text>
+<text x="133.7" y="134.6" class="ax" text-anchor="middle">2.01</text>
+<text x="249.0" y="153.2" class="ax" text-anchor="middle">1.75</text>
+<text x="364.3" y="96.8" class="ax" text-anchor="middle">2.54</text>
+<text x="479.7" y="176.7" class="ax" text-anchor="middle">1.42</text>
+<text x="595.0" y="210.2" class="ax" text-anchor="middle">0.95</text>
+<text x="710.3" y="212.4" class="ax" text-anchor="middle">0.92</text>
+</svg>

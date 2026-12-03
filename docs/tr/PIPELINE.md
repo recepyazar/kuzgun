@@ -9,18 +9,28 @@ konfigürasyon 2W'dir, 1W/4W farkları sondadır.  Yapıların kendileri için
 
 ![Kuzgun blok diyagramı](img/pipeline_block.svg)
 
-Üç şerit sırasıyla in-order frontend (üstte, soldan sağa), out-of-order
-backend (IQ'lar → PRF → fonksiyonel birimler → writeback bus'ları → ROB) ve
-bellek hiyerarşisidir (D$ → arbiter → L2 → DRAM).  Her bloktaki küçük etiket,
-o bloğun çalıştığı aşamayı (stage) gösterir.
+Her sütun bir pipeline aşaması ve bir saat çevrimidir (çevrim numaraları
+boş pipeline'daki bir ALU işlemi içindir).  Sütunlar arasındaki koyu
+çubuklar pipeline register'larıdır: çevrimin sonunda ne saklandığı her
+çubuğun üstünde yazılıdır.  Bloklar çalıştıkları çevrimin sütunundadır;
+şeritler in-order frontend, out-of-order backend ve bellek hiyerarşisidir
+(çok çevrimli, sabit sütunu yok).
 
 - **Kırmızı kesikli:** fetch'i yönlendiren (redirect) üç yol:
-  - `dec_redirect`: decode, BTB'nin yolu ile çelişiyor.
+  - `dec_redirect`: decode, BTB'nin yolu ile çelişiyor.  Kalın çizgi
+    FPGA'daki (VU9P, 31 ns) kritik yoldur: fetch queue → decode →
+    TAGE-SC-L kararı → sonraki fetch adresi → predictor dizisi adresi, tek
+    çevrimde.
   - `bk_redirect`: dallanma X'te port 0 üzerinde çözümlendi.
   - `fe_redirect`: commit; trap / CSR / fence / xRET için.
+- **Turuncu:** tek çevrim içinde kapanan, bu yüzden saati belirleyen
+  döngüler: BTB hedefi → sonraki PC, wakeup → select ve writeback
+  bus'larından register okuma aşamasına bypass.
 - **Yeşil noktalı:** commit'ten çıkan güncellemeler:
   - port B üzerinden predictor eğitimi, U'da yazılır;
   - STQ'dan D$'a store boşaltma (drain).
+
+Diyagram `docs/img_src/pipeline_svg.py` ile üretilir.
 
 ## Çevrim çizelgesi
 

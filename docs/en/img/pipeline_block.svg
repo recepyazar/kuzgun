@@ -1,290 +1,228 @@
-    <svg xmlns="http://www.w3.org/2000/svg" class="bd" viewBox="0 0 1240 760" width="1240" height="760" role="img" aria-label="Kuzgun block diagram: frontend (next-PC, I$/BTB, predecode, fetch queue, decode + prediction, rename, dispatch) on top, out-of-order backend (IQs, PRF, functional units, writeback, ROB, commit) in the middle, memory hierarchy (D$, PTW, arbiter, L2, DRAM) at the bottom; red dashed lines are redirect and flush paths.">
-      <style>
-svg.bd{--bg:#ffffff;--fg:#1b2430;--muted:#5b6878;--grid:#e3e8ee;
- --fe:#0f8a83;--fe-s:#d7f1ee;--dn:#6a4fc4;--dn-s:#e7e1fa;--ex:#b8720b;--ex-s:#fbeacc;
- --me:#2364c4;--me-s:#dbe7fb;--cm:#2f8a3a;--cm-s:#dcf1de;--rd:#c8323c;
- color:var(--fg);font-family:Inter,"Segoe UI",Helvetica,Arial,sans-serif}
-@media (prefers-color-scheme: dark){svg.bd{--bg:#12171d;--fg:#e4e9ef;--muted:#97a3b2;--grid:#26303b;
- --fe:#3cc4b9;--fe-s:#14393a;--dn:#a58dfa;--dn-s:#2c2650;--ex:#f0a93a;--ex-s:#43311a;
- --me:#6ea4f5;--me-s:#1c3150;--cm:#6bcf74;--cm-s:#1f3a24;--rd:#f0646c}}
-svg.bd .bgr{fill:var(--bg)}
-svg.bd text{fill:currentColor;font-size:12px}
-svg.bd .t{font-weight:600;font-size:12.5px}
-svg.bd .s{fill:var(--muted);font-size:10.5px;font-family:"JetBrains Mono",Consolas,Menlo,monospace}
-svg.bd .lane{fill:var(--muted);font-size:10.5px;letter-spacing:.12em;font-family:"JetBrains Mono",Consolas,Menlo,monospace}
-svg.bd .fe rect.b{fill:var(--fe-s);stroke:var(--fe)}
-svg.bd .dn rect.b{fill:var(--dn-s);stroke:var(--dn)}
-svg.bd .ex rect.b{fill:var(--ex-s);stroke:var(--ex)}
-svg.bd .me rect.b{fill:var(--me-s);stroke:var(--me)}
-svg.bd .cm rect.b{fill:var(--cm-s);stroke:var(--cm)}
-svg.bd .tag{font-family:"JetBrains Mono",Consolas,Menlo,monospace;font-size:10px;font-weight:600}
-svg.bd .fe .tag{fill:var(--fe)} svg.bd .dn .tag{fill:var(--dn)} svg.bd .ex .tag{fill:var(--ex)}
-svg.bd .me .tag{fill:var(--me)} svg.bd .cm .tag{fill:var(--cm)}
-svg.bd .w{stroke:currentColor;stroke-width:1.3;fill:none;opacity:.75}
-svg.bd .r{stroke:var(--rd);stroke-width:1.5;fill:none;stroke-dasharray:6 4}
-svg.bd .u{stroke:var(--cm);stroke-width:1.5;fill:none;stroke-dasharray:3 3}
-svg.bd .rt{fill:var(--rd);font-size:10.5px;font-family:"JetBrains Mono",Consolas,Menlo,monospace}
-svg.bd .ut{fill:var(--cm);font-size:10.5px;font-family:"JetBrains Mono",Consolas,Menlo,monospace}
-svg.bd .wt{fill:var(--muted);font-size:10.5px;font-family:"JetBrains Mono",Consolas,Menlo,monospace}
-svg.bd .lanebg{fill:none;stroke:var(--grid);stroke-width:1}
-svg.bd .blk rect.b{stroke-width:1.4}
-</style>
-      <rect class="bgr" x="0" y="0" width="1240" height="760"/>
-      <defs>
-        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
-        <marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--rd)"/></marker>
-        <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--cm)"/></marker>
-      </defs>
-
-      <!-- lanes -->
-      <rect class="lanebg" x="6" y="48" width="1228" height="150" rx="6"/>
-      <rect class="lanebg" x="6" y="212" width="1228" height="330" rx="6"/>
-      <rect class="lanebg" x="6" y="556" width="1228" height="196" rx="6"/>
-      <text class="lane" x="16" y="190">FRONTEND · in-order</text>
-      <text class="lane" x="16" y="534">BACKEND · out-of-order</text>
-      <text class="lane" x="16" y="744">MEMORY HIERARCHY</text>
-
-      <!-- redirect tracks (top) -->
-      <path class="r" d="M1060,350 H1075 V12 H44 V80" marker-end="url(#ahr)"/>
-      <text class="rt" x="560" y="9">flush + fe_redirect (commit: trap / CSR / fence) · branch mispredict: backend flush only</text>
-      <path class="r" d="M410,299 H388 V24 H74 V80" marker-end="url(#ahr)"/>
-      <text class="rt" x="160" y="21">bk_redirect (X, port 0)</text>
-      <path class="r" d="M790,60 V36 H104 V80" marker-end="url(#ahr)"/>
-      <text class="rt" x="470" y="33">dec_redirect (D ≠ BTB path)</text>
-
-      <!-- ===== Frontend lane ===== -->
-      <g class="blk fe" data-s="F0">
-        <rect class="b" x="20" y="80" width="110" height="74" rx="4"/>
-        <text class="t" x="75" y="104" text-anchor="middle">Next-PC mux</text>
-        <text class="s" x="75" y="120" text-anchor="middle">fpc_d: redirect /</text>
-        <text class="s" x="75" y="133" text-anchor="middle">BTB tgt / +block</text>
-        <text class="tag" x="75" y="148" text-anchor="middle">F0</text>
-      </g>
-      <g class="blk fe" data-s="F0 F">
-        <rect class="b" x="156" y="62" width="204" height="110" rx="4"/>
-        <text class="t" x="166" y="80">I$ + BTB SRAMs</text>
-        <text class="s" x="166" y="97">I$ 16K 4w: tag + 8 data bank</text>
-        <text class="s" x="166" y="111">BTB 512 2w (1R1W)</text>
-        <text class="s" x="166" y="125">ITLB 8 entries (flop CAM)</text>
-        <text class="s" x="166" y="139">address in F0, data in F</text>
-        <text class="tag" x="166" y="162">F0 read → F data</text>
-      </g>
-      <g class="blk fe" data-s="F">
-        <rect class="b" x="400" y="80" width="114" height="74" rx="4"/>
-        <text class="t" x="457" y="102" text-anchor="middle">Tag cmp +</text>
-        <text class="t" x="457" y="117" text-anchor="middle">RVC predecode</text>
-        <text class="s" x="457" y="132" text-anchor="middle">8 B block / cycle</text>
-        <text class="tag" x="457" y="148" text-anchor="middle">F</text>
-      </g>
-      <g class="blk fe" data-s="F D">
-        <rect class="b" x="538" y="80" width="104" height="74" rx="4"/>
-        <text class="t" x="590" y="104" text-anchor="middle">Fetch queue</text>
-        <text class="s" x="590" y="120" text-anchor="middle">16 entries</text>
-        <text class="s" x="590" y="133" text-anchor="middle">F wr / D rd</text>
-        <text class="tag" x="590" y="148" text-anchor="middle">F→D</text>
-      </g>
-      <g class="blk dn" data-s="D F U">
-        <rect class="b" x="664" y="60" width="252" height="114" rx="4"/>
-        <text class="t" x="674" y="78">Decode + direction prediction</text>
-        <text class="s" x="674" y="95">RVC expand, RV64GCB decode ×DEC_W</text>
-        <text class="s" x="674" y="109">TAGE-SC-L · ITTAGE · RAS 16</text>
-        <text class="s" x="674" y="123">port A: read in F, use in D (p_ok)</text>
-        <text class="s" x="674" y="137">port B: read at commit, write in U</text>
-        <text class="s" x="674" y="151">≤1 control-flow op / cycle</text>
-        <text class="tag" x="674" y="166">D  (arrays read one cycle earlier)</text>
-      </g>
-      <g class="blk dn" data-s="N">
-        <rect class="b" x="938" y="80" width="122" height="74" rx="4"/>
-        <text class="t" x="999" y="102" text-anchor="middle">Rename</text>
-        <text class="s" x="999" y="118" text-anchor="middle">spec RAT, freelist</text>
-        <text class="s" x="999" y="131" text-anchor="middle">busy table</text>
-        <text class="tag" x="999" y="148" text-anchor="middle">N</text>
-      </g>
-      <g class="blk dn" data-s="N">
-        <rect class="b" x="1092" y="80" width="130" height="74" rx="4"/>
-        <text class="t" x="1157" y="102" text-anchor="middle">Dispatch</text>
-        <text class="s" x="1157" y="118" text-anchor="middle">ROB + IQ + memQ</text>
-        <text class="s" x="1157" y="131" text-anchor="middle">same-cycle write</text>
-        <text class="tag" x="1157" y="148" text-anchor="middle">N</text>
-      </g>
-      <!-- frontend wires -->
-      <path class="w" d="M130,117 H154" marker-end="url(#ah)"/>
-      <path class="w" d="M360,117 H398" marker-end="url(#ah)"/>
-      <path class="w" d="M514,117 H536" marker-end="url(#ah)"/>
-      <path class="w" d="M642,117 H662" marker-end="url(#ah)"/>
-      <path class="w" d="M916,117 H936" marker-end="url(#ah)"/>
-      <text class="wt" x="918" y="110">dr</text>
-      <path class="w" d="M1060,117 H1090" marker-end="url(#ah)"/>
-      <path class="w" d="M258,172 V186 H75 V156" marker-end="url(#ah)"/>
-      <text class="wt" x="140" y="183">BTB target</text>
-
-      <!-- ===== Backend lane ===== -->
-      <!-- dispatch bus -->
-      <path class="w" d="M1157,154 V204 H92 V236" marker-end="url(#ah)"/>
-      <path class="w" d="M1157,204 V228" marker-end="url(#ah)"/>
-      <text class="wt" x="620" y="200">dispatch (in-order, DEC_W/cycle)</text>
-      <g class="blk ex" data-s="I">
-        <rect class="b" x="30" y="238" width="124" height="56" rx="4"/>
-        <text class="t" x="92" y="258" text-anchor="middle">Int IQ 16</text>
-        <text class="s" x="92" y="273" text-anchor="middle">oldest-first, 2 port</text>
-        <text class="tag" x="92" y="287" text-anchor="middle">I</text>
-      </g>
-      <g class="blk ex" data-s="I">
-        <rect class="b" x="30" y="304" width="124" height="56" rx="4"/>
-        <text class="t" x="92" y="324" text-anchor="middle">FP IQ 12</text>
-        <text class="s" x="92" y="339" text-anchor="middle">→ FPU</text>
-        <text class="tag" x="92" y="353" text-anchor="middle">I</text>
-      </g>
-      <g class="blk me" data-s="I">
-        <rect class="b" x="30" y="370" width="124" height="56" rx="4"/>
-        <text class="t" x="92" y="390" text-anchor="middle">memQ 16</text>
-        <text class="s" x="92" y="405" text-anchor="middle">in-order issue FIFO</text>
-        <text class="tag" x="92" y="419" text-anchor="middle">I</text>
-      </g>
-      <path class="w" d="M92,212 V236"/>
-      <path class="w" d="M20,220 H92"/>
-      <path class="w" d="M20,220 V398 H28" marker-end="url(#ah)"/>
-      <path class="w" d="M20,332 H28" marker-end="url(#ah)"/>
-      <g class="blk ex" data-s="R">
-        <rect class="b" x="196" y="238" width="170" height="250" rx="4"/>
-        <text class="t" x="281" y="262" text-anchor="middle">PRF + bypass</text>
-        <text class="s" x="281" y="280" text-anchor="middle">unified int/FP 128×64</text>
-        <text class="s" x="281" y="294" text-anchor="middle">from all WB buses</text>
-        <text class="s" x="281" y="308" text-anchor="middle">full bypass</text>
-        <text class="s" x="281" y="340" text-anchor="middle">load: D$ array read</text>
-        <text class="s" x="281" y="354" text-anchor="middle">with VA index [11:3]</text>
-        <text class="s" x="281" y="368" text-anchor="middle">starts in R</text>
-        <text class="tag" x="281" y="478" text-anchor="middle">R</text>
-      </g>
-      <path class="w" d="M154,266 H194" marker-end="url(#ah)"/>
-      <path class="w" d="M154,332 H194" marker-end="url(#ah)"/>
-      <path class="w" d="M154,398 H194" marker-end="url(#ah)"/>
-
-      <g class="blk ex" data-s="X"><rect class="b" x="410" y="238" width="150" height="34" rx="4"/>
-        <text class="t" x="420" y="259">ALU ×INT_PORTS</text><text class="tag" x="550" y="259" text-anchor="end">X</text></g>
-      <g class="blk ex" data-s="X"><rect class="b" x="410" y="282" width="150" height="34" rx="4"/>
-        <text class="t" x="420" y="303">BRU (port 0)</text><text class="tag" x="550" y="303" text-anchor="end">X</text></g>
-      <g class="blk ex" data-s="X"><rect class="b" x="410" y="326" width="150" height="34" rx="4"/>
-        <text class="t" x="420" y="347">MUL 3 stages</text><text class="tag" x="550" y="347" text-anchor="end">X1-3</text></g>
-      <g class="blk ex" data-s="X"><rect class="b" x="410" y="370" width="150" height="34" rx="4"/>
-        <text class="t" x="420" y="391">DIV iterative</text><text class="tag" x="550" y="391" text-anchor="end">X…</text></g>
-      <g class="blk ex" data-s="X"><rect class="b" x="410" y="414" width="150" height="34" rx="4"/>
-        <text class="t" x="420" y="435">FPU (fpnew)</text><text class="tag" x="550" y="435" text-anchor="end">X…</text></g>
-      <g class="blk me" data-s="A"><rect class="b" x="410" y="458" width="72" height="64" rx="4"/>
-        <text class="t" x="446" y="478" text-anchor="middle">LSU A</text>
-        <text class="s" x="446" y="493" text-anchor="middle">AGU DTLB</text>
-        <text class="s" x="446" y="506" text-anchor="middle">tag cmp</text>
-        <text class="tag" x="446" y="518" text-anchor="middle">A</text></g>
-      <g class="blk me" data-s="M"><rect class="b" x="488" y="458" width="72" height="64" rx="4"/>
-        <text class="t" x="524" y="478" text-anchor="middle">LSU M</text>
-        <text class="s" x="524" y="493" text-anchor="middle">WB / miss</text>
-        <text class="s" x="524" y="506" text-anchor="middle">IO, AMO</text>
-        <text class="tag" x="524" y="518" text-anchor="middle">M</text></g>
-      <path class="w" d="M482,490 H486" marker-end="url(#ah)"/>
-      <path class="w" d="M366,255 H408" marker-end="url(#ah)"/>
-      <path class="w" d="M366,490 H408" marker-end="url(#ah)"/>
-
-      <!-- writeback bus -->
-      <path class="w" d="M560,255 H600 M560,299 H600 M560,343 H600 M560,387 H600 M560,431 H600 M560,490 H600" />
-      <path d="M600,232 V500" stroke="currentColor" stroke-width="3" opacity=".75"/>
-      <text class="wt" x="608" y="250">WB buses</text>
-      <text class="wt" x="608" y="263">(one per FU)</text>
-      <!-- wakeup + PRF write back to R/IQ -->
-      <path class="w" d="M600,232 V222 H170 V238" marker-end="url(#ah)"/>
-      <text class="wt" x="230" y="218">wakeup tags → IQ (ALU/BRU: early, at issue)</text>
-      <path class="w" d="M600,500 V512 H281 V490" marker-end="url(#ah)"/>
-      <text class="wt" x="300" y="508">PRF write + bypass</text>
-      <!-- completion to ROB -->
-      <path class="w" d="M600,290 H1090" marker-end="url(#ah)"/>
-      <text class="wt" x="760" y="284">completion (cmpl) → ROB</text>
-
-      <g class="blk me" data-s="A M C">
-        <rect class="b" x="650" y="420" width="110" height="46" rx="4"/>
-        <text class="t" x="705" y="440" text-anchor="middle">STQ 16</text>
-        <text class="s" x="705" y="455" text-anchor="middle">byte fwd → A</text>
-      </g>
-      <g class="blk me" data-s="M">
-        <rect class="b" x="650" y="476" width="110" height="46" rx="4"/>
-        <text class="t" x="705" y="496" text-anchor="middle">LMQ 8</text>
-        <text class="s" x="705" y="511" text-anchor="middle">miss park, fill → WB</text>
-      </g>
-      <path class="w" d="M560,466 H580 V443 H648" marker-end="url(#ah)"/>
-      <path class="w" d="M560,512 H648" marker-end="url(#ah)"/>
-
-      <g class="blk cm" data-s="N C">
-        <rect class="b" x="1092" y="236" width="130" height="80" rx="4"/>
-        <text class="t" x="1157" y="258" text-anchor="middle">ROB 64</text>
-        <text class="s" x="1157" y="274" text-anchor="middle">allocated in N</text>
-        <text class="s" x="1157" y="288" text-anchor="middle">done in X/M</text>
-        <text class="tag" x="1157" y="306" text-anchor="middle">N … C</text>
-      </g>
-      <g class="blk cm" data-s="C">
-        <rect class="b" x="900" y="330" width="160" height="96" rx="4"/>
-        <text class="t" x="980" y="352" text-anchor="middle">Commit</text>
-        <text class="s" x="980" y="368" text-anchor="middle">≤COMMIT_W / cycle</text>
-        <text class="s" x="980" y="382" text-anchor="middle">retirement RAT, CSR</text>
-        <text class="s" x="980" y="396" text-anchor="middle">trap, fence, ≤1 branch</text>
-        <text class="tag" x="980" y="416" text-anchor="middle">C</text>
-      </g>
-      <path class="w" d="M1157,316 V378 H1062" marker-end="url(#ah)"/>
-      <text class="wt" x="1068" y="372">head</text>
-      <!-- commit -> predictor update -->
-      <path class="u" d="M930,330 V240 H860 V176" marker-end="url(#ahg)"/>
-      <text class="ut" x="868" y="252">bp_commit → TAGE/ITTAGE port B, write in U</text>
-      <!-- commit -> STQ drain -->
-      <path class="u" d="M900,400 H800 V430 H762" marker-end="url(#ahg)"/>
-      <text class="ut" x="770" y="394">store drain</text>
-
-      <!-- ===== Memory lane ===== -->
-      <g class="blk me" data-s="R A M">
-        <rect class="b" x="380" y="578" width="290" height="104" rx="4"/>
-        <text class="t" x="392" y="598">D$ 16K 4w (1RW SRAMs)</text>
-        <text class="s" x="392" y="615">tag (+copy) · 8 data banks (one per dword)</text>
-        <text class="s" x="392" y="629">16 MSHR · fill bus · 2-entry WB buffer</text>
-        <text class="s" x="392" y="643">stride prefetcher 16 (+pf-dist)</text>
-        <text class="s" x="392" y="657">priority: install &gt; … &gt; R load &gt; store</text>
-        <text class="tag" x="392" y="674">R read → A response</text>
-      </g>
-      <path class="w" d="M240,488 V630 H378" marker-end="url(#ah)"/>
-      <text class="wt" x="246" y="622">dc_rq_r (R)</text>
-      <path class="w" d="M446,576 V524" marker-end="url(#ah)"/>
-      <text class="wt" x="452" y="552">dc_rsp (A)</text>
-      <path class="w" d="M620,576 V556 H705 V524" marker-end="url(#ah)"/>
-      <text class="wt" x="712" y="550">fill bus → LMQ</text>
-
-      <g class="blk me" data-s="A F">
-        <rect class="b" x="696" y="590" width="104" height="60" rx="4"/>
-        <text class="t" x="748" y="612" text-anchor="middle">PTW Sv39</text>
-        <text class="s" x="748" y="628" text-anchor="middle">reads through D$</text>
-        <text class="s" x="748" y="641" text-anchor="middle">ITLB + DTLB</text>
-      </g>
-      <path class="w" d="M696,620 H672" marker-end="url(#ah)"/>
-
-      <g class="blk me" data-s="L2">
-        <rect class="b" x="840" y="596" width="96" height="56" rx="4"/>
-        <text class="t" x="888" y="618" text-anchor="middle">Arbiter</text>
-        <text class="s" x="888" y="634" text-anchor="middle">round robin</text>
-      </g>
-      <g class="blk me" data-s="L2">
-        <rect class="b" x="960" y="582" width="150" height="86" rx="4"/>
-        <text class="t" x="1035" y="602" text-anchor="middle">L2 256K 8w</text>
-        <text class="s" x="1035" y="618" text-anchor="middle">P0 accept + tag read</text>
-        <text class="s" x="1035" y="631" text-anchor="middle">P1 cmp/MSHR · P2 data</text>
-        <text class="s" x="1035" y="644" text-anchor="middle">hit: accept +10 cyc</text>
-        <text class="s" x="1035" y="657" text-anchor="middle">16 MSHR</text>
-      </g>
-      <g class="blk me" data-s="L2">
-        <rect class="b" x="1132" y="582" width="92" height="86" rx="4"/>
-        <text class="t" x="1178" y="606" text-anchor="middle">DRAM</text>
-        <text class="s" x="1178" y="622" text-anchor="middle">+mem-lat 100</text>
-        <text class="s" x="1178" y="636" text-anchor="middle">64 B / 4 cyc</text>
-        <text class="s" x="1178" y="650" text-anchor="middle">+4 cyc via L2</text>
-      </g>
-      <path class="w" d="M670,668 H820 V640 H838" marker-end="url(#ah)"/>
-      <text class="wt" x="690" y="682">D$ line req / WB</text>
-      <path class="w" d="M936,624 H958" marker-end="url(#ah)"/>
-      <path class="w" d="M1110,624 H1130" marker-end="url(#ah)"/>
-      <!-- I$ fills: from SRAM block down the left gutter -->
-      <path class="w" d="M176,172 V720 H888 V654" marker-end="url(#ah)"/>
-      <text class="wt" x="186" y="714">I$ miss / next-line prefetch (≤8 fills in flight) ↔ arbiter</text>
-    </svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1080" width="1500" height="1080" role="img" aria-label="Kuzgun pipeline: one column per stage and clock cycle, pipeline registers between the columns, blocks in the cycle they work in, redirect and single-cycle loops marked">
+<style>
+.bg{fill:#ffffff}.lane{fill:#f6f7f9;stroke:#d7dbe0}
+.ln{font:600 11px sans-serif;fill:#6b7280;letter-spacing:1.5px}
+.hd{font:700 15px sans-serif;fill:#111827}.hc{font:12px sans-serif;fill:#6b7280}
+.hn{font:11px sans-serif;fill:#6b7280}
+.ff{fill:#374151}.fft{font:600 10px sans-serif;fill:#374151}
+.fe{fill:#e0f2f1;stroke:#2a9d8f}.dn{fill:#ede9fe;stroke:#7c5cc4}
+.be{fill:#fdf0d5;stroke:#c98a1b}.ld{fill:#dbeafe;stroke:#3b6fd1}
+.cm{fill:#dcfce7;stroke:#3f9a5a}.mm{fill:#e5edf9;stroke:#3b6fd1}
+.b{stroke-width:1.5}.t{font:700 13px sans-serif;fill:#111827}
+.s{font:11px sans-serif;fill:#374151}
+.a{stroke:#374151;stroke-width:1.4;fill:none}
+.rd{stroke:#d1495b;stroke-width:1.6;fill:none;stroke-dasharray:6 4}
+.rdt{font:600 11px sans-serif;fill:#d1495b}
+.lp{stroke:#e07a1f;stroke-width:2;fill:none}.lpt{font:600 11px sans-serif;fill:#c0610f}
+.up{stroke:#3f9a5a;stroke-width:1.6;fill:none;stroke-dasharray:2 3}
+.upt{font:600 11px sans-serif;fill:#2f7a45}
+.crit{stroke:#d1495b;stroke-width:3;fill:none}
+.lg{font:11px sans-serif;fill:#374151}
+@media (prefers-color-scheme: dark){
+.bg{fill:#0f1115}.lane{fill:#171a21;stroke:#2c313a}.ln{fill:#9aa3af}
+.hd{fill:#f3f4f6}.hc,.hn{fill:#9aa3af}.ff{fill:#cbd5e1}.fft{fill:#cbd5e1}
+.fe{fill:#12302d}.dn{fill:#231d3a}.be{fill:#33270f}.ld,.mm{fill:#14233d}.cm{fill:#13301d}
+.t{fill:#f3f4f6}.s{fill:#cbd5e1}.a{stroke:#cbd5e1}.lg{fill:#cbd5e1}
+.rdt{fill:#f2788a}.rd{stroke:#f2788a}.lpt{fill:#f5a35c}.lp{stroke:#f5a35c}
+.upt{fill:#6fcf8a}.up{stroke:#6fcf8a}.crit{stroke:#f2788a}}
+</style><defs>
+<marker id="m_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker>
+<marker id="m_rd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d1495b"/></marker>
+<marker id="m_lp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e07a1f"/></marker>
+<marker id="m_up" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3f9a5a"/></marker>
+<marker id="m_crit" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d1495b"/></marker>
+</defs>
+<rect width="1500" height="1080" class="bg"/>
+<rect x="10" y="178" width="1480" height="162" rx="10" class="lane"/>
+<text transform="translate(34,259) rotate(-90)" class="ln" text-anchor="middle">FRONTEND</text>
+<rect x="10" y="356" width="1480" height="344" rx="10" class="lane"/>
+<text transform="translate(34,528) rotate(-90)" class="ln" text-anchor="middle">BACKEND (OoO)</text>
+<rect x="10" y="716" width="1480" height="244" rx="10" class="lane"/>
+<text transform="translate(34,838) rotate(-90)" class="ln" text-anchor="middle">MEMORY</text>
+<text x="174" y="46" class="hd" text-anchor="middle">F0</text>
+<text x="174" y="63" class="hc" text-anchor="middle">c0</text>
+<text x="174" y="78" class="hn" text-anchor="middle">next PC</text>
+<text x="308" y="46" class="hd" text-anchor="middle">F</text>
+<text x="308" y="63" class="hc" text-anchor="middle">c1</text>
+<text x="308" y="78" class="hn" text-anchor="middle">fetch</text>
+<text x="440" y="46" class="hd" text-anchor="middle">D</text>
+<text x="440" y="63" class="hc" text-anchor="middle">c2</text>
+<text x="440" y="78" class="hn" text-anchor="middle">decode</text>
+<text x="574" y="46" class="hd" text-anchor="middle">N</text>
+<text x="574" y="63" class="hc" text-anchor="middle">c3</text>
+<text x="574" y="78" class="hn" text-anchor="middle">rename</text>
+<text x="706" y="46" class="hd" text-anchor="middle">I</text>
+<text x="706" y="63" class="hc" text-anchor="middle">c4</text>
+<text x="706" y="78" class="hn" text-anchor="middle">issue</text>
+<text x="840" y="46" class="hd" text-anchor="middle">R</text>
+<text x="840" y="63" class="hc" text-anchor="middle">c5</text>
+<text x="840" y="78" class="hn" text-anchor="middle">reg read</text>
+<text x="972" y="46" class="hd" text-anchor="middle">X / A</text>
+<text x="972" y="63" class="hc" text-anchor="middle">c6</text>
+<text x="972" y="78" class="hn" text-anchor="middle">execute</text>
+<text x="1106" y="46" class="hd" text-anchor="middle">M</text>
+<text x="1106" y="63" class="hc" text-anchor="middle">c7</text>
+<text x="1106" y="78" class="hn" text-anchor="middle">mem</text>
+<text x="1238" y="46" class="hd" text-anchor="middle">C</text>
+<text x="1238" y="63" class="hc" text-anchor="middle">≥ c7</text>
+<text x="1238" y="78" class="hn" text-anchor="middle">commit</text>
+<text x="1372" y="46" class="hd" text-anchor="middle">U</text>
+<text x="1372" y="63" class="hc" text-anchor="middle">C+1</text>
+<text x="1372" y="78" class="hn" text-anchor="middle">update</text>
+<text x="48" y="46" class="hn" text-anchor="middle">stage</text>
+<text x="48" y="63" class="hn" text-anchor="middle">cycle</text>
+<rect x="238" y="184" width="6" height="510" rx="2" class="ff"/>
+<text x="241" y="100" class="fft" text-anchor="middle">fpc, SRAM out</text>
+<path d="M241,104 L241,182" class="a" stroke-dasharray="1 3"/>
+<rect x="371" y="184" width="6" height="510" rx="2" class="ff"/>
+<text x="374" y="100" class="fft" text-anchor="middle">fetch queue</text>
+<path d="M374,104 L374,182" class="a" stroke-dasharray="1 3"/>
+<rect x="504" y="184" width="6" height="510" rx="2" class="ff"/>
+<text x="507" y="100" class="fft" text-anchor="middle">dr_uop</text>
+<path d="M507,104 L507,182" class="a" stroke-dasharray="1 3"/>
+<rect x="637" y="184" width="6" height="510" rx="2" class="ff"/>
+<text x="640" y="100" class="fft" text-anchor="middle">ROB / IQ entry</text>
+<path d="M640,104 L640,182" class="a" stroke-dasharray="1 3"/>
+<rect x="770" y="184" width="6" height="510" rx="2" class="ff"/>
+<text x="773" y="100" class="fft" text-anchor="middle">rv / ru</text>
+<path d="M773,104 L773,182" class="a" stroke-dasharray="1 3"/>
+<rect x="903" y="184" width="6" height="510" rx="2" class="ff"/>
+<text x="906" y="100" class="fft" text-anchor="middle">operands</text>
+<path d="M906,104 L906,182" class="a" stroke-dasharray="1 3"/>
+<rect x="1036" y="184" width="6" height="510" rx="2" class="ff"/>
+<text x="1039" y="100" class="fft" text-anchor="middle">PRF, M reg</text>
+<path d="M1039,104 L1039,182" class="a" stroke-dasharray="1 3"/>
+<rect x="1169" y="184" width="6" height="510" rx="2" class="ff"/>
+<text x="1172" y="100" class="fft" text-anchor="middle">ROB done</text>
+<path d="M1172,104 L1172,182" class="a" stroke-dasharray="1 3"/>
+<rect x="1302" y="184" width="6" height="510" rx="2" class="ff"/>
+<text x="1305" y="100" class="fft" text-anchor="middle">retire RAT</text>
+<path d="M1305,104 L1305,182" class="a" stroke-dasharray="1 3"/>
+<rect x="116" y="206" width="117" height="110" rx="7" class="fe b b"/>
+<text x="174" y="225" class="t" text-anchor="middle">Next-PC mux</text>
+<text x="174" y="243" class="s" text-anchor="middle">redirect /</text>
+<text x="174" y="258" class="s" text-anchor="middle">BTB target /</text>
+<text x="174" y="273" class="s" text-anchor="middle">+block</text>
+<rect x="249" y="206" width="117" height="110" rx="7" class="fe b b"/>
+<text x="308" y="225" class="t" text-anchor="middle">I$ + BTB</text>
+<text x="308" y="243" class="s" text-anchor="middle">ITLB, tag cmp</text>
+<text x="308" y="258" class="s" text-anchor="middle">RVC predecode</text>
+<text x="308" y="273" class="s" text-anchor="middle">TAGE port A</text>
+<rect x="382" y="206" width="117" height="110" rx="7" class="dn b b"/>
+<text x="440" y="225" class="t" text-anchor="middle">Decode</text>
+<text x="440" y="243" class="s" text-anchor="middle">RVC expand</text>
+<text x="440" y="258" class="s" text-anchor="middle">TAGE-SC-L,</text>
+<text x="440" y="273" class="s" text-anchor="middle">ITTAGE, RAS</text>
+<path d="M235,261 L249,261" class="a" marker-end="url(#m_a)"/>
+<path d="M368,261 L382,261" class="a" marker-end="url(#m_a)"/>
+<path d="M499,261 L573.5,261 L573.5,388" class="a" marker-end="url(#m_a)"/>
+<rect x="515" y="386" width="117" height="112" rx="7" class="be b b"/>
+<text x="574" y="405" class="t" text-anchor="middle">Rename</text>
+<text x="574" y="423" class="s" text-anchor="middle">spec RAT,</text>
+<text x="574" y="438" class="s" text-anchor="middle">freelist,</text>
+<text x="574" y="453" class="s" text-anchor="middle">busy table,</text>
+<text x="574" y="468" class="s" text-anchor="middle">dispatch</text>
+<rect x="648" y="386" width="117" height="112" rx="7" class="be b b"/>
+<text x="706" y="405" class="t" text-anchor="middle">Issue</text>
+<text x="706" y="423" class="s" text-anchor="middle">wakeup +</text>
+<text x="706" y="438" class="s" text-anchor="middle">oldest-first</text>
+<text x="706" y="453" class="s" text-anchor="middle">select (IQs,</text>
+<text x="706" y="468" class="s" text-anchor="middle">memQ in order)</text>
+<rect x="781" y="386" width="117" height="112" rx="7" class="be b b"/>
+<text x="840" y="405" class="t" text-anchor="middle">PRF read</text>
+<text x="840" y="423" class="s" text-anchor="middle">unified PRF</text>
+<text x="840" y="438" class="s" text-anchor="middle">+ bypass from</text>
+<text x="840" y="453" class="s" text-anchor="middle">every WB bus</text>
+<rect x="914" y="386" width="117" height="25" rx="6" class="be b"/>
+<text x="972" y="403" class="s" text-anchor="middle">ALU × ports</text>
+<rect x="914" y="416" width="117" height="25" rx="6" class="be b"/>
+<text x="972" y="433" class="s" text-anchor="middle">BRU (port 0)</text>
+<rect x="914" y="446" width="117" height="25" rx="6" class="be b"/>
+<text x="972" y="463" class="s" text-anchor="middle">MUL (3 stages)</text>
+<rect x="914" y="476" width="117" height="25" rx="6" class="be b"/>
+<text x="972" y="493" class="s" text-anchor="middle">DIV / FPU (var.)</text>
+<path d="M634,442 L648,442" class="a" marker-end="url(#m_a)"/>
+<path d="M767,442 L781,442" class="a" marker-end="url(#m_a)"/>
+<path d="M900,442 L914,442" class="a" marker-end="url(#m_a)"/>
+<rect x="914" y="524" width="117" height="82" rx="7" class="ld b b"/>
+<text x="972" y="543" class="t" text-anchor="middle">LSU A</text>
+<text x="972" y="561" class="s" text-anchor="middle">AGU, DTLB,</text>
+<text x="972" y="576" class="s" text-anchor="middle">tag cmp, STQ fwd</text>
+<rect x="1047" y="524" width="117" height="82" rx="7" class="ld b b"/>
+<text x="1106" y="543" class="t" text-anchor="middle">LSU M</text>
+<text x="1106" y="561" class="s" text-anchor="middle">load WB,</text>
+<text x="1106" y="576" class="s" text-anchor="middle">miss → MSHR</text>
+<path d="M1033,565 L1047,565" class="a" marker-end="url(#m_a)"/>
+<path d="M900,466 L900,565 L914,565" class="a" marker-end="url(#m_a)"/>
+<rect x="1180" y="386" width="117" height="112" rx="7" class="cm b b"/>
+<text x="1238" y="405" class="t" text-anchor="middle">Commit</text>
+<text x="1238" y="423" class="s" text-anchor="middle">≤ COMMIT_W</text>
+<text x="1238" y="438" class="s" text-anchor="middle">retire RAT</text>
+<text x="1238" y="453" class="s" text-anchor="middle">trap, CSR,</text>
+<text x="1238" y="468" class="s" text-anchor="middle">fence, xRET</text>
+<rect x="1313" y="386" width="117" height="112" rx="7" class="cm b b"/>
+<text x="1372" y="405" class="t" text-anchor="middle">Predictor</text>
+<text x="1372" y="423" class="s" text-anchor="middle">update</text>
+<text x="1372" y="438" class="s" text-anchor="middle">port B,</text>
+<text x="1372" y="453" class="s" text-anchor="middle">write in U</text>
+<rect x="515" y="656" width="782" height="30" rx="7" class="cm b"/>
+<text x="906" y="676" class="s" text-anchor="middle">ROB: allocated in N · done in X / M · retired in C (in order)</text>
+<path d="M1238.5,656 L1238.5,500" class="a" marker-end="url(#m_a)"/>
+<path d="M1297,442 L1313,442" class="up" marker-end="url(#m_up)"/>
+<path d="M972.5,506 L972.5,510 L839.5,510 L839.5,500" class="lp" marker-end="url(#m_lp)"/>
+<text x="850" y="524" class="lpt" text-anchor="start">bypass</text>
+<path d="M740.5,500 C740.5,536 672.5,536 672.5,502" class="lp" marker-end="url(#m_lp)"/>
+<text x="706" y="548" class="lpt" text-anchor="middle">wakeup→select</text>
+<path d="M307.5,318 L307.5,326 L174.5,326 L174.5,318" class="lp" marker-end="url(#m_lp)"/>
+<text x="233" y="338" class="lpt" text-anchor="end">BTB target (same cycle)</text>
+<path d="M1238.5,386 L1238.5,124 L210.5,124 L210.5,206" class="rd" marker-end="url(#m_rd)"/>
+<text x="1232" y="119" class="rdt" text-anchor="end">flush / fe_redirect: trap, CSR, fence, xRET at commit</text>
+<path d="M972.5,386 L972.5,142 L174.5,142 L174.5,206" class="rd" marker-end="url(#m_rd)"/>
+<text x="966" y="137" class="rdt" text-anchor="end">bk_redirect: branch resolved in X</text>
+<path d="M440.5,206 L440.5,160 L138.5,160 L138.5,206" class="crit" marker-end="url(#m_crit)"/>
+<text x="448" y="155" class="rdt" text-anchor="start">dec_redirect (decode ≠ BTB): FPGA critical loop, 31 ns</text>
+<rect x="781" y="750" width="250" height="96" rx="7" class="mm b b"/>
+<text x="906" y="769" class="t" text-anchor="middle">D$ 16 KiB 4-way</text>
+<text x="906" y="787" class="s" text-anchor="middle">array read starts in R (VA index)</text>
+<text x="906" y="802" class="s" text-anchor="middle">response + tag cmp in A</text>
+<text x="906" y="817" class="s" text-anchor="middle">16 MSHRs, fill bus → LMQ</text>
+<rect x="1047" y="750" width="117" height="96" rx="7" class="mm b b"/>
+<text x="1106" y="769" class="t" text-anchor="middle">PTW</text>
+<text x="1106" y="787" class="s" text-anchor="middle">Sv39 walker</text>
+<text x="1106" y="802" class="s" text-anchor="middle">reads via D$</text>
+<rect x="249" y="750" width="250" height="96" rx="7" class="mm b b"/>
+<text x="374" y="769" class="t" text-anchor="middle">I$ miss path</text>
+<text x="374" y="787" class="s" text-anchor="middle">8 fills in flight</text>
+<text x="374" y="802" class="s" text-anchor="middle">next-line prefetch</text>
+<rect x="1180" y="750" width="117" height="96" rx="7" class="mm b b"/>
+<text x="1238" y="769" class="t" text-anchor="middle">Arbiter</text>
+<text x="1238" y="787" class="s" text-anchor="middle">I$ / D$</text>
+<text x="1238" y="802" class="s" text-anchor="middle">round robin</text>
+<rect x="1313" y="750" width="117" height="96" rx="7" class="mm b b"/>
+<text x="1372" y="769" class="t" text-anchor="middle">L2 256 KiB</text>
+<text x="1372" y="787" class="s" text-anchor="middle">P0 / P1 / P2</text>
+<text x="1372" y="802" class="s" text-anchor="middle">hit +10 cycles</text>
+<rect x="1313" y="870" width="117" height="58" rx="7" class="mm b b"/>
+<text x="1372" y="889" class="t" text-anchor="middle">DRAM model</text>
+<text x="1372" y="907" class="s" text-anchor="middle">+mem-lat (100)</text>
+<path d="M1371.5,846 L1371.5,870" class="a" marker-end="url(#m_a)"/>
+<path d="M1166,798 L1180,798" class="a" marker-end="url(#m_a)"/>
+<path d="M1299,798 L1313,798" class="a" marker-end="url(#m_a)"/>
+<path d="M1047,798 L1033,798" class="a" marker-end="url(#m_a)"/>
+<path d="M972.5,606 L972.5,750" class="a" marker-end="url(#m_a)"/>
+<path d="M374.0,846 L374.0,858 L1238.5,858 L1238.5,846" class="a" marker-end="url(#m_a)"/>
+<path d="M307.5,316 L307.5,750" class="a" marker-end="url(#m_a)"/>
+<path d="M1194,498 L1194,740 L1002.5,740 L1002.5,750" class="up" marker-end="url(#m_up)"/>
+<text x="1200" y="736" class="upt" text-anchor="start">store drain</text>
+<rect x="30" y="998" width="6" height="18" rx="2" class="ff"/>
+<text x="44" y="1011" class="lg" text-anchor="start">pipeline register (end of cycle)</text>
+<path d="M324,1007 L358,1007" class="rd"/>
+<text x="366" y="1011" class="lg" text-anchor="start">fetch redirect</text>
+<path d="M502,1007 L536,1007" class="lp"/>
+<text x="544" y="1011" class="lg" text-anchor="start">loop closing inside one cycle</text>
+<path d="M800,1007 L834,1007" class="up"/>
+<text x="842" y="1011" class="lg" text-anchor="start">after commit</text>
+<path d="M962,1007 L996,1007" class="crit"/>
+<text x="1004" y="1011" class="lg" text-anchor="start">critical path on FPGA</text>
+<text x="30" y="1040" class="lg" text-anchor="start">2W default: ALU op F0…C in 8 cycles; dependent ALU op 1 cycle later; load-to-use 3 cycles; mispredict ≈ 7 cycles plus the wait for the branch to reach the ROB head.</text>
+</svg>
