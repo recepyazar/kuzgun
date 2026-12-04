@@ -65,8 +65,8 @@ campaign() {   # <minutes> <chunk> <command (gets: iterations first-seed)>
 case $JOB in
   smoke)
     S=$(sim 2W)
-    ls_dir "$S" isa build/isa "$ISA_TESTFAIL"
-    ls_dir "$S" directed build/directed
+    MAXCYC=2000000 ls_dir "$S" isa build/isa "$ISA_TESTFAIL"
+    MAXCYC=5000000 ls_dir "$S" directed build/directed
     TMO=900 ls_dir "$S" bench build/bench_cs
     OUT=$OUTD/fuzz scripts/fuzz.sh "$S" 30 "$SEED_BASE" > "$OUTD/fuzz.log" 2>&1
     r=$(tail -1 "$OUTD/fuzz.log")
@@ -74,10 +74,10 @@ case $JOB in
     ;;
   lockstep)
     S=$(sim "$1")
-    ls_dir "$S" isa build/isa "$ISA_TESTFAIL"
-    TMO=900 ls_dir "$S" arch build/arch/elf
+    MAXCYC=2000000 ls_dir "$S" isa build/isa "$ISA_TESTFAIL"
+    MAXCYC=2000000 TMO=900 ls_dir "$S" arch build/arch/elf
     TMO=1200 ls_dir "$S" bench build/bench_cs
-    ls_dir "$S" directed build/directed
+    MAXCYC=5000000 ls_dir "$S" directed build/directed
     ;;
   dir)
     ls_dir "$(sim "$1")" "$(basename "$2")" "$2"

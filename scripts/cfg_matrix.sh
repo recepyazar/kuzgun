@@ -22,8 +22,17 @@ while read -r cfg defs; do
   S=$(make -s simpath CFG=$cfg DEFS="$defs")
   echo "=== $cfg $defs" >> "$LOG"
   if [ ! -x "$S" ]; then echo "  no binary" >> "$LOG"; continue; fi
+  # cycle limits per suite: the longest passing ISA / arch test takes ~60k
+  # cycles, the longest directed test ~330k; a test that uses a disabled
+  # extension loops on illegal-instruction traps (identical on Spike) and
+  # must reach the limit long before the wall-clock timeout (else: HUNG)
   for d in build/isa build/arch/elf build/bench_cs build/directed; do
-    echo "  $(basename $d): $(JOBS=3 scripts/lockstep_all.sh "$S" "$d" 2>&1 | tail -1)" >> "$LOG"
+    case $d in
+      */bench_cs) mc=20000000 tmo=1500 ;;
+      */directed) mc=5000000 tmo=600 ;;
+      *)          mc=2000000 tmo=600 ;;
+    esac
+    echo "  $(basename $d): $(MAXCYC=$mc TMO=$tmo JOBS=3 scripts/lockstep_all.sh "$S" "$d" 2>&1 | tail -1)" >> "$LOG"
   done
   if [ "${MEMBENCH:-0}" = 1 ]; then
     echo "  membench: $(TMO=3000 MAXCYC=80000000 JOBS=3 scripts/lockstep_all.sh "$S" build/membench 2>&1 | tail -1)" >> "$LOG"
