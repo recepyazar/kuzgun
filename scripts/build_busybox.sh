@@ -169,7 +169,7 @@ arc += ent("etc/inittab", 0o100644,
 arc += ent("etc/selftest.sh", 0o100755, open(selftest, "rb").read())
 arc += ent("etc/init.d", 0o040755)
 arc += ent("etc/init.d/rcS", 0o100755,
-           b"#!/bin/sh\nmount -t proc proc /proc\nmount -t sysfs sysfs /sys\n"
+           b"#!/bin/sh\nmount -t proc proc /proc\nmount -t sysfs sysfs /sys 2>/dev/null   # no sysfs in the tinyconfig kernel\n"
            b"mount -t ramfs ramfs /tmp\nhostname kuzgun\n"
            b"echo; echo 'busybox on Kuzgun. Try: ls /bin, cat /proc/cpuinfo, ps, top, vi, kush, utest, poweroff'; echo\n")
 arc += ent("etc/profile", 0o100644, b"export PS1='kuzgun:\\w# '\nalias ll='ls -l'\n")
