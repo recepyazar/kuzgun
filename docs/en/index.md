@@ -5,6 +5,8 @@ SystemVerilog.  It supports M/S/U privilege and Sv39 virtual memory and
 **boots Linux** (OpenSBI 1.5.1 + Linux 6.6) in simulation.  The RTL is about
 8k lines of plain SystemVerilog and simulates with Verilator alone.
 
+![Kuzgun overview: fetch, decode and prediction, rename, issue, execute, commit; L1, L2, DRAM](img/overview.svg)
+
 !!! note "Status"
     Kuzgun runs in simulation (Verilator).  It has been synthesised for area
     estimates, but it has not run on an FPGA or on silicon yet.

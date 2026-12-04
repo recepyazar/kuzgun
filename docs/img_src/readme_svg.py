@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Generate the README figures (light / dark aware SVG):
-  docs/img/overview.svg   one-glance block overview of the core
-  docs/img/ipc.svg        IPC per benchmark for the 1W / 2W / 4W presets
+"""Generate the README / documentation figures (light / dark aware SVG):
+  docs/{en,tr}/img/overview.svg   one-glance block overview of the core
+  docs/{en,tr}/img/ipc.svg        IPC per benchmark for the 1W / 2W / 4W presets
 The IPC numbers are the README table (simulation, default memory system).
 usage: python3 docs/img_src/readme_svg.py
 """
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUTDIR = os.path.join(HERE, "..", "img")
-os.makedirs(OUTDIR, exist_ok=True)
+OUTDIRS = [os.path.join(HERE, "..", lang, "img") for lang in ("en", "tr")]
 
 # ---------------------------------------------------------------- IPC chart
 IPC = [("CoreMark", 0.94, 1.57, 2.01), ("Dhrystone", 0.95, 1.65, 1.75),
@@ -126,6 +125,8 @@ def overview_svg():
     return "\n".join(o)
 
 for name, svg in (("ipc.svg", ipc_svg()), ("overview.svg", overview_svg())):
-    p = os.path.join(OUTDIR, name)
-    open(p, "w").write(svg + "\n")
-    print("wrote", os.path.relpath(p))
+    for d in OUTDIRS:
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, name)
+        open(p, "w").write(svg + "\n")
+        print("wrote", os.path.relpath(p))

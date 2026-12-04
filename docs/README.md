@@ -20,3 +20,7 @@ tools/install/venv/bin/zensical serve -f zensical.tr.toml   # live preview, Turk
 
 `.github/workflows/docs.yml` publishes `site/` to GitHub Pages on every push
 (set the repository's Pages source to "GitHub Actions").
+
+The figures (`docs/{en,tr}/img/*.svg`, also used by the top-level README)
+are generated: `python3 docs/img_src/pipeline_svg.py` (pipeline diagram) and
+`python3 docs/img_src/readme_svg.py` (overview, IPC chart).

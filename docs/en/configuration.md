@@ -1,5 +1,5 @@
 # Configuration
-A preset (`make sim CFG=1W|2W|4W`, `rtl/kz_pkg.sv`) sets every knob; each
+A preset (`make sim CFG=1W|2W|4W|MIN|TINY`, `rtl/kz_pkg.sv`) sets every knob; each
 knob can also be overridden on its own with `DEFS="-DKZ_<KNOB>=<value>"`.
 A variant builds into `build/obj_<CFG>_<hash>` (`make simpath DEFS=...`
 prints the path).  Correctness does not depend on the configuration: every
@@ -20,6 +20,22 @@ variant runs the same lock-step regression against Spike.
 | `IC_MSHR` `DC_MSHR` `L2_MSHR` | 1-16 (I$), 2-16 | outstanding misses (≤ 16: 4-bit request id) |
 | `HAS_L2` `L2_SETS` `L2_WAYS` | 0 / 1, powers of two | L2 present (0: no L2 logic, L1s on DRAM) and its geometry |
 | `HAS_IPF` `HAS_DPF` `DC_PF_ENT` | 0 / 1, entries | I$ prefetcher, D$ stride prefetcher and its table |
+| `HAS_M` `HAS_A` `HAS_F` `HAS_D` `HAS_C` | 0 / 1 (D needs F) | ISA extensions: a disabled one is not built and its instructions trap as illegal; `misa` reports the implemented set |
+| `HAS_ZBA` `HAS_ZBB` `HAS_ZBS` | 0 / 1 | bit-manipulation extensions (`misa.B` when all three are present) |
+| `HAS_S` `HAS_U` | 0 / 1 (S needs U) | supervisor mode with Sv39, user mode; CSRs and `mstatus` fields follow |
+
+## Small presets
+
+| Preset | Content | CoreMark IPC (`rv64imc` build) |
+|---|---|---|
+| `MIN` | smallest Linux-capable core: 1W widths, RV64IMAC, M/S/U + Sv39, bimodal predictor, small RAS / BTB, 4 KiB I$ / D$, no L2, no prefetchers, no FPU | 0.85 |
+| `TINY` | RV64IMC, M mode only, static prediction, ROB 16, 2 KiB I$ / D$ | 0.71 |
+
+Both are lock-step clean on the ISA, bench and directed tests (tests that
+use a missing extension trap identically on Kuzgun and Spike).  CoreMark for
+cores without F/D is built with `CM_FLAGS=-DHAS_FLOAT=0
+MARCH=rv64imc_zicsr_zifencei scripts/build_bench.sh ...`.  Linux on `MIN`
+needs a kernel and user space built without FP.
 
 Run time: `+bp-static` (`mem_cfg.bp_static`) predicts branches statically
 and ignores the indirect predictor in any build.

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 460" width="980" height="460" role="img" aria-label="Kuzgun overview: fetch, decode and prediction, rename, out-of-order issue, execute, commit; L1 caches, L2 and DRAM below">
+<style>.bg{fill:#fff}.st{fill:#f4f5f7;stroke:#d9dde3}.t{font:700 14px sans-serif;fill:#191919}.s{font:11.5px sans-serif;fill:#555}.k{font:600 11px sans-serif;fill:#666;letter-spacing:1.2px}.fe{fill:#e0f2f1;stroke:#2a9d8f}.dn{fill:#ede9fe;stroke:#7c5cc4}.be{fill:#fdf0d5;stroke:#c98a1b}.cm{fill:#dcfce7;stroke:#3f9a5a}.mm{fill:#e5edf9;stroke:#3b6fd1}.b{stroke-width:1.5}.a{stroke:#555;stroke-width:1.5;fill:none}.ch{fill:#191919}.cht{font:700 13px sans-serif;fill:#fff}.chs{font:11px sans-serif;fill:#ddd}@media (prefers-color-scheme: dark){.bg{fill:#0f1115}.st{fill:#171a21;stroke:#2c313a}.t{fill:#f3f4f6}.s{fill:#b8bec8}.k{fill:#9aa3af}.fe{fill:#12302d}.dn{fill:#231d3a}.be{fill:#33270f}.cm{fill:#13301d}.mm{fill:#14233d}.a{stroke:#b8bec8}.ch{fill:#f3f4f6}.cht{fill:#111}.chs{fill:#333}}</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#888"/></marker></defs>
+<rect width="980" height="460" rx="10" class="bg"/>
+<text x="24" y="34" class="k">IN-ORDER FRONTEND</text>
+<text x="440" y="34" class="k">OUT-OF-ORDER BACKEND</text>
+<text x="855" y="34" class="k">IN ORDER</text>
+<rect x="20" y="48" width="140" height="112" rx="8" class="fe b"/>
+<text x="90.0" y="70" class="t" text-anchor="middle">Fetch</text>
+<text x="90.0" y="90" class="s" text-anchor="middle">I$ 16 KiB</text>
+<text x="90.0" y="106" class="s" text-anchor="middle">BTB, RVC</text>
+<text x="90.0" y="122" class="s" text-anchor="middle">fetch queue</text>
+<rect x="180" y="48" width="140" height="112" rx="8" class="dn b"/>
+<text x="250.0" y="70" class="t" text-anchor="middle">Decode</text>
+<text x="250.0" y="90" class="s" text-anchor="middle">TAGE-SC-L</text>
+<text x="250.0" y="106" class="s" text-anchor="middle">ITTAGE, RAS</text>
+<text x="250.0" y="122" class="s" text-anchor="middle">1-4 wide</text>
+<rect x="340" y="48" width="140" height="112" rx="8" class="be b"/>
+<text x="410.0" y="70" class="t" text-anchor="middle">Rename</text>
+<text x="410.0" y="90" class="s" text-anchor="middle">unified PRF</text>
+<text x="410.0" y="106" class="s" text-anchor="middle">spec + retire RAT</text>
+<text x="410.0" y="122" class="s" text-anchor="middle">free list</text>
+<rect x="500" y="48" width="140" height="112" rx="8" class="be b"/>
+<text x="570.0" y="70" class="t" text-anchor="middle">Issue</text>
+<text x="570.0" y="90" class="s" text-anchor="middle">int / FP IQs</text>
+<text x="570.0" y="106" class="s" text-anchor="middle">memory queue</text>
+<text x="570.0" y="122" class="s" text-anchor="middle">early wakeup</text>
+<rect x="660" y="48" width="140" height="112" rx="8" class="be b"/>
+<text x="730.0" y="70" class="t" text-anchor="middle">Execute</text>
+<text x="730.0" y="90" class="s" text-anchor="middle">ALU, MUL, DIV</text>
+<text x="730.0" y="106" class="s" text-anchor="middle">FPU (fpnew)</text>
+<text x="730.0" y="122" class="s" text-anchor="middle">LSU, Sv39</text>
+<rect x="820" y="48" width="140" height="112" rx="8" class="cm b"/>
+<text x="890.0" y="70" class="t" text-anchor="middle">Commit</text>
+<text x="890.0" y="90" class="s" text-anchor="middle">ROB 32-128</text>
+<text x="890.0" y="106" class="s" text-anchor="middle">precise traps</text>
+<text x="890.0" y="122" class="s" text-anchor="middle">M / S / U</text>
+<path d="M162,104.0 L178,104.0" class="a" marker-end="url(#ar)"/>
+<path d="M322,104.0 L338,104.0" class="a" marker-end="url(#ar)"/>
+<path d="M482,104.0 L498,104.0" class="a" marker-end="url(#ar)"/>
+<path d="M642,104.0 L658,104.0" class="a" marker-end="url(#ar)"/>
+<path d="M802,104.0 L818,104.0" class="a" marker-end="url(#ar)"/>
+<rect x="20" y="196" width="300" height="72" rx="8" class="mm b"/>
+<text x="170.0" y="218" class="t" text-anchor="middle">L1 I$</text>
+<text x="170.0" y="238" class="s" text-anchor="middle">16 KiB, 8 fills in flight, prefetch</text>
+<rect x="340" y="196" width="300" height="72" rx="8" class="mm b"/>
+<text x="490.0" y="218" class="t" text-anchor="middle">L2 256 KiB</text>
+<text x="490.0" y="238" class="s" text-anchor="middle">shared, non-blocking, 16 MSHRs</text>
+<rect x="660" y="196" width="300" height="72" rx="8" class="mm b"/>
+<text x="810.0" y="218" class="t" text-anchor="middle">L1 D$</text>
+<text x="810.0" y="238" class="s" text-anchor="middle">16 KiB, 16 MSHRs, stride prefetch</text>
+<rect x="340" y="292" width="300" height="60" rx="8" class="mm b"/>
+<text x="490.0" y="314" class="t" text-anchor="middle">DRAM model</text>
+<text x="490.0" y="334" class="s" text-anchor="middle">latency / bandwidth / stall knobs</text>
+<path d="M322,232 L338,232" class="a" marker-end="url(#ar)"/>
+<path d="M658,232 L642,232" class="a" marker-end="url(#ar)"/>
+<path d="M490,270 L490,290" class="a" marker-end="url(#ar)"/>
+<path d="M90,162 L90,194" class="a" marker-end="url(#ar)"/>
+<path d="M730,162 L730,194" class="a" marker-end="url(#ar)"/>
+<rect x="20" y="378" width="226" height="62" rx="10" class="ch"/>
+<text x="133" y="404" class="cht" text-anchor="middle">Linux 6.6</text>
+<text x="133" y="424" class="chs" text-anchor="middle">boots, busybox shell</text>
+<rect x="258" y="378" width="226" height="62" rx="10" class="ch"/>
+<text x="371" y="404" class="cht" text-anchor="middle">4.17 CoreMark/MHz</text>
+<text x="371" y="424" class="chs" text-anchor="middle">2W, rv64gcb</text>
+<rect x="496" y="378" width="226" height="62" rx="10" class="ch"/>
+<text x="609" y="404" class="cht" text-anchor="middle">Lock-step vs Spike</text>
+<text x="609" y="424" class="chs" text-anchor="middle">every commit and store</text>
+<rect x="734" y="378" width="226" height="62" rx="10" class="ch"/>
+<text x="847" y="404" class="cht" text-anchor="middle">Configurable</text>
+<text x="847" y="424" class="chs" text-anchor="middle">1W-4W, MIN, TINY, ISA knobs</text>
+</svg>

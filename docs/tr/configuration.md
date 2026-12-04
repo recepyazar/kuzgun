@@ -1,5 +1,5 @@
 # Yapılandırma
-Bir preset (`make sim CFG=1W|2W|4W`, `rtl/kz_pkg.sv`) tüm knob'ları belirler;
+Bir preset (`make sim CFG=1W|2W|4W|MIN|TINY`, `rtl/kz_pkg.sv`) tüm knob'ları belirler;
 her knob ayrıca `DEFS="-DKZ_<KNOB>=<value>"` ile tek başına da ezilebilir.
 Bir varyant `build/obj_<CFG>_<hash>` altına derlenir (`make simpath DEFS=...`
 yolu yazdırır).  Doğruluk yapılandırmaya bağlı değildir: her varyant Spike'a
@@ -20,6 +20,22 @@ karşı aynı lock-step regresyonunu çalıştırır.
 | `IC_MSHR` `DC_MSHR` `L2_MSHR` | 1-16 (I$), 2-16 | bekleyen miss'ler (≤ 16: 4 bitlik istek kimliği) |
 | `HAS_L2` `L2_SETS` `L2_WAYS` | 0 / 1, ikinin kuvvetleri | L2 var mı (0: L2 mantığı yok, L1'ler doğrudan DRAM'de) ve geometrisi |
 | `HAS_IPF` `HAS_DPF` `DC_PF_ENT` | 0 / 1, girdiler | I$ prefetcher'ı, D$ stride prefetcher'ı ve tablosu |
+| `HAS_M` `HAS_A` `HAS_F` `HAS_D` `HAS_C` | 0 / 1 (D, F'yi gerektirir) | ISA uzantıları: kapalı olan derlenmez, komutları illegal trap verir; `misa` uygulanan kümeyi gösterir |
+| `HAS_ZBA` `HAS_ZBB` `HAS_ZBS` | 0 / 1 | bit işleme uzantıları (üçü birden varsa `misa.B`) |
+| `HAS_S` `HAS_U` | 0 / 1 (S, U'yu gerektirir) | Sv39'lu supervisor modu, user modu; CSR'lar ve `mstatus` alanları buna uyar |
+
+## Küçük preset'ler
+
+| Preset | İçerik | CoreMark IPC (`rv64imc` derlemesi) |
+|---|---|---|
+| `MIN` | Linux çalıştırabilen en küçük çekirdek: 1W genişlikleri, RV64IMAC, M/S/U + Sv39, bimodal predictor, küçük RAS / BTB, 4 KiB I$ / D$, L2 yok, prefetcher yok, FPU yok | 0.85 |
+| `TINY` | RV64IMC, yalnızca M modu, statik tahmin, ROB 16, 2 KiB I$ / D$ | 0.71 |
+
+İkisi de ISA, bench ve directed testlerde lock-step temizdir (olmayan bir
+uzantıyı kullanan testler Kuzgun'da ve Spike'ta aynı şekilde trap eder).
+F/D'siz çekirdekler için CoreMark `CM_FLAGS=-DHAS_FLOAT=0
+MARCH=rv64imc_zicsr_zifencei scripts/build_bench.sh ...` ile derlenir.
+`MIN`'de Linux için FP'siz derlenmiş bir kernel ve kullanıcı alanı gerekir.
 
 Çalışma zamanı: `+bp-static` (`mem_cfg.bp_static`) her derlemede dallanmaları
 statik olarak tahmin eder ve dolaylı tahminciyi yok sayar.

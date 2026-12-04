@@ -1,12 +1,21 @@
 # Linux çalıştırma
 
-Kuzgun simülasyonda OpenSBI 1.5.1 ve Linux 6.6 boot eder.  Üç çalıştırma yolu var:
+Kuzgun simülasyonda OpenSBI 1.5.1 ve Linux 6.6 boot eder.  Dört çalıştırma yolu var:
 
 | Ne | Komut satırına eklenenler | Bitiş |
 |---|---|---|
 | Boot testi (etkileşimsiz `/init`) | `+dtb=sw/linux/kuzgun.dtb` | kendiliğinden kapanır |
 | Kullanıcı alanı stres testleri | `+dtb=build/utest/utest.dtb +load=build/utest/utest.cpio@0x8f000000` | `[utest] ALL PASS` yazar, kapanır |
-| Etkileşimli kabuk | `+dtb=build/utest/kush.dtb +load=build/utest/kush.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` ya da Ctrl-C |
+| busybox kabuğu | `+dtb=build/busybox/busybox.dtb +load=build/busybox/busybox.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` |
+| busybox self-test | `+dtb=build/busybox/busybox_test.dtb +load=build/busybox/busybox_test.cpio@0x8f000000 +fast-idle` | `BBTEST: PASS` yazar, kapanır |
+| Küçük kabuk (kush) | `+dtb=build/utest/kush.dtb +load=build/utest/kush.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` ya da Ctrl-C |
+
+Kernel ve OpenSBI kaynakları `scripts/ci/fetch_sources.sh` içinde sabitlenmiştir:
+
+```sh
+scripts/ci/fetch_sources.sh linux                                  # Linux 6.6, OpenSBI 1.5.1 -> tools/src
+scripts/build_linux.sh tools/src/linux tools/src/opensbi build_linux   # -> build_linux/fw_payload.elf
+```
 
 ## Boot testi
 `sw/linux/` dizininde device tree, kernel config parçası (`tinyconfig`
@@ -29,11 +38,44 @@ komut).  UART çevrim damgaları, cache istatistikleri ve top-down dökümüyle
 tam log: [docs/linux_boot.log](linux_boot.log).  Konsol `hvc0`'dır (SBI);
 16550 de `ttyS0` olarak algılanır ama interrupt hattı yoktur.
 
-## Etkileşimli kabuk
+## busybox
+
+`scripts/build_busybox.sh`, clang, musl 1.2.5 ve compiler-rt ile statik bir
+busybox 1.37 derler (GCC çapraz araç zinciri gerekmez; kaynaklar bir kez
+indirilir ve SHA-256 ile doğrulanır) ve iki harici initrd hazırlar, böylece
+kernel'i yeniden derlemek gerekmez:
+
+* `busybox.cpio`: busybox `init` `/proc`, `/sys` ve RAM üzerinde `/tmp`
+  bağlar ve `hvc0` üzerinde bir login kabuğu başlatır; `kush` ve `utest` de
+  `/bin` altındadır;
+* `busybox_test.cpio`: kabuk yerine `sw/linux/bb_selftest.sh`'yi çalıştırır
+  (pipe'lar, gzip, tar, awk, md5sum, sinyaller, arka plan işleri ve
+  `utest`), `BBTEST: PASS` ya da `FAIL` yazar ve kapanır.  Gece CI'ı bunu
+  Spike'a karşı lock-step koşar.
+
+```sh
+scripts/build_busybox.sh build/busybox
+build/obj_2W/Vkz_soc +elf=build_linux/fw_payload.elf +dtb=build/busybox/busybox.dtb \
+    +load=build/busybox/busybox.cpio@0x8f000000 +max-cycles=3000000000 +uart-rx +fast-idle
+```
+
+```text
+kuzgun:~# uname -a
+kuzgun:~# cat /proc/cpuinfo
+kuzgun:~# echo merhaba > /tmp/x; ls -l /tmp
+kuzgun:~# ps; free
+kuzgun:~# poweroff
+```
+
+busybox `-DBB_GLOBAL_CONST=` ile derlenir (busybox'ın `include/libbb.h`
+dosyasında belgelenmiş): clang ile busybox'ın const `ptr_to_globals` hilesi,
+awk'ın atamadan sonra eski NULL pointer'ı kullanmasına yol açıyordu.
+
+## Küçük kabuk (kush)
 
 Testbench terminalinizi simüle edilen UART'a bağlayabilir (`+uart-rx`);
 `sw/linux/kush.c` ise harici bir initrd'den `/init` olarak çalışan, libc
-kullanmayan küçük bir kabuktur, böylece kernel'i yeniden derlemek gerekmez.
+kullanmayan küçük bir kabuktur; busybox derlenmediğinde işe yarar.
 
 ```sh
 scripts/build_utest.sh build/utest       # utest + kush initrds and device trees
@@ -53,7 +95,8 @@ kuzgun# utest
 kuzgun# poweroff
 ```
 
-Komutlar: `help`, `echo`, `uname`, `ls [dir]`, `cat <file>`, `primes [n]`,
+Komutlar: `help`, `echo` (`>` / `>>` ile), `pwd`, `cd`, `ls [dir]`,
+`cat`, `mkdir`, `rmdir`, `rm`, `touch`, `mv`, `cp`, `uname`, `primes [n]`,
 `utest`, `cycles`, `poweroff`.
 
 * `+uart-rx`: 16550 modeline standart girdiden doldurulan bir baytlık bir

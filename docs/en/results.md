@@ -53,6 +53,9 @@ streams, no sub programs, M-mode boot only (each of these hangs or fails in
 the Python generator), ~2000 instructions per program.
 
 ## Performance (IPC, default memory system: 100-cycle DRAM, L2, non-blocking I$ and D$, prefetchers)
+
+![IPC per benchmark for 1W, 2W and 4W](img/ipc.svg)
+
 | Benchmark | 1W | 2W | 4W |
 |---|---|---|---|
 | CoreMark   | 0.94 | 1.57 | 2.01 |

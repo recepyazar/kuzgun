@@ -1,12 +1,21 @@
 # Running Linux
 
-Kuzgun boots OpenSBI 1.5.1 and Linux 6.6 in simulation.  Three ways to run it:
+Kuzgun boots OpenSBI 1.5.1 and Linux 6.6 in simulation.  Four ways to run it:
 
 | What | Command line additions | Ends |
 |---|---|---|
 | Boot test (non-interactive `/init`) | `+dtb=sw/linux/kuzgun.dtb` | powers off by itself |
 | User-space stress tests | `+dtb=build/utest/utest.dtb +load=build/utest/utest.cpio@0x8f000000` | prints `[utest] ALL PASS`, powers off |
-| Interactive shell | `+dtb=build/utest/kush.dtb +load=build/utest/kush.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` or Ctrl-C |
+| busybox shell | `+dtb=build/busybox/busybox.dtb +load=build/busybox/busybox.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` |
+| busybox self-test | `+dtb=build/busybox/busybox_test.dtb +load=build/busybox/busybox_test.cpio@0x8f000000 +fast-idle` | prints `BBTEST: PASS`, powers off |
+| Minimal shell (kush) | `+dtb=build/utest/kush.dtb +load=build/utest/kush.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` or Ctrl-C |
+
+The kernel and OpenSBI sources are pinned in `scripts/ci/fetch_sources.sh`:
+
+```sh
+scripts/ci/fetch_sources.sh linux                                  # Linux 6.6, OpenSBI 1.5.1 -> tools/src
+scripts/build_linux.sh tools/src/linux tools/src/opensbi build_linux   # -> build_linux/fw_payload.elf
+```
 
 ## Boot test
 `sw/linux/` holds the device tree, the kernel config fragment (applied on
@@ -28,11 +37,44 @@ Full log with UART cycle stamps, cache statistics and the top-down breakdown
 in [docs/linux_boot.log](linux_boot.log).  The console is
 `hvc0` (SBI); the 16550 is also probed as `ttyS0` but has no interrupt line.
 
-## Interactive shell
+## busybox
+
+`scripts/build_busybox.sh` builds a static busybox 1.37 with clang, musl
+1.2.5 and compiler-rt (no GCC cross toolchain; sources are downloaded once
+and checked against their SHA-256) and packs two external initrds, so the
+kernel does not have to be rebuilt:
+
+* `busybox.cpio`: busybox `init` mounts `/proc`, `/sys` and a RAM `/tmp`
+  and starts a login shell on `hvc0`; `kush` and
+  `utest` are in `/bin` as well;
+* `busybox_test.cpio`: runs `sw/linux/bb_selftest.sh` instead of a shell
+  (pipes, gzip, tar, awk, md5sum, signals, background jobs and `utest`),
+  prints `BBTEST: PASS` or `FAIL` and powers off.  The nightly CI runs it in
+  lock-step against Spike.
+
+```sh
+scripts/build_busybox.sh build/busybox
+build/obj_2W/Vkz_soc +elf=build_linux/fw_payload.elf +dtb=build/busybox/busybox.dtb \
+    +load=build/busybox/busybox.cpio@0x8f000000 +max-cycles=3000000000 +uart-rx +fast-idle
+```
+
+```text
+kuzgun:~# uname -a
+kuzgun:~# cat /proc/cpuinfo
+kuzgun:~# echo merhaba > /tmp/x; ls -l /tmp
+kuzgun:~# ps; free
+kuzgun:~# poweroff
+```
+
+busybox is built with `-DBB_GLOBAL_CONST=` (documented in busybox's
+`include/libbb.h`): with clang, busybox's const `ptr_to_globals` trick made
+awk use the old NULL pointer after assigning it.
+
+## Minimal shell (kush)
 
 The testbench can feed your terminal to the simulated UART (`+uart-rx`), and
 `sw/linux/kush.c` is a tiny libc-free shell that runs as `/init` from an
-external initrd, so the kernel does not have to be rebuilt.
+external initrd; it is useful when busybox is not built.
 
 ```sh
 scripts/build_utest.sh build/utest       # utest + kush initrds and device trees
@@ -52,7 +94,8 @@ kuzgun# utest
 kuzgun# poweroff
 ```
 
-Commands: `help`, `echo`, `uname`, `ls [dir]`, `cat <file>`, `primes [n]`,
+Commands: `help`, `echo` (with `>` / `>>`), `pwd`, `cd`, `ls [dir]`,
+`cat`, `mkdir`, `rmdir`, `rm`, `touch`, `mv`, `cp`, `uname`, `primes [n]`,
 `utest`, `cycles`, `poweroff`.
 
 * `+uart-rx`: the 16550 model gets a one-byte receive register filled from

@@ -56,6 +56,9 @@ pygen burada riscv-dv'nin üretebileceklerini sınırlıyor: yönlendirilmiş
 program başına ~2000 komut.
 
 ## Performans (IPC, varsayılan bellek sistemi: 100 çevrimlik DRAM, L2, non-blocking I$ ve D$, prefetcher'lar)
+
+![1W, 2W ve 4W için bench başına IPC](img/ipc.svg)
+
 | Benchmark | 1W | 2W | 4W |
 |---|---|---|---|
 | CoreMark   | 0.94 | 1.57 | 2.01 |

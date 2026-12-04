@@ -6,6 +6,8 @@ destekler, simülasyonda **Linux boot eder** (OpenSBI 1.5.1 + Linux 6.6).  RTL
 yaklaşık 8k satır sade SystemVerilog'dur ve yalnızca Verilator ile simüle
 edilir.
 
+![Kuzgun genel bakış: fetch, decode ve tahmin, rename, issue, execute, commit; L1, L2, DRAM](img/overview.svg)
+
 !!! note "Durum"
     Kuzgun simülasyonda (Verilator) çalışır.  Alan tahmini için sentezlendi,
     ancak henüz bir FPGA'da ya da silikonda çalıştırılmadı.
