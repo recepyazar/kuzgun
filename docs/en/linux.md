@@ -30,7 +30,7 @@ build/obj_2W/Vkz_soc +elf=build_linux/work/fw_payload.elf +dtb=sw/linux/kuzgun.d
 ```
 Result on the 2W core with the default memory system (100-cycle DRAM):
 OpenSBI → Linux 6.6 → `/init` in user space → power-off through SBI SRST.
-The kernel boot (`Linux version` → `Run /init`) takes 27.35 M cycles; the
+The kernel boot (`Linux version` → `Run /init`) takes 27.40 M cycles; the
 whole run is 54.8 M cycles, of which 20.4 M are idle in WFI (mostly the
 0.2 s sleep before power-off), so the busy IPC is 1.14 (39.3 M instructions).
 Full log with UART cycle stamps, cache statistics and the top-down breakdown

@@ -31,7 +31,7 @@ build/obj_2W/Vkz_soc +elf=build_linux/work/fw_payload.elf +dtb=sw/linux/kuzgun.d
 ```
 Varsayılan bellek sistemiyle (100 çevrimlik DRAM) 2W çekirdekte sonuç:
 OpenSBI → Linux 6.6 → kullanıcı alanında `/init` → SBI SRST üzerinden
-kapanma.  Kernel boot'u (`Linux version` → `Run /init`) 27.35 M çevrim sürer;
+kapanma.  Kernel boot'u (`Linux version` → `Run /init`) 27.40 M çevrim sürer;
 tüm çalıştırma 54.8 M çevrimdir, bunun 20.4 M'si WFI'da boşta geçer (çoğu
 kapanmadan önceki 0.2 s'lik uyku), dolayısıyla meşgul IPC 1.14'tür (39.3 M
 komut).  UART çevrim damgaları, cache istatistikleri ve top-down dökümüyle

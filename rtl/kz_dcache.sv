@@ -92,6 +92,7 @@ module kz_dcache
   input  dc_st_req_t   st,
   input  logic         st_urgent,     // the STQ is filling up (or an op waits for it to drain)
   output logic         st_done,
+  output logic         st_done_m,    // st_done for an M-stage SC / AMO write (st.m_op)
   // prefetch port
   input  logic         pf_req,
   input  logic [49:0]  pf_line,
@@ -368,10 +369,18 @@ module kz_dcache
       default: rd_bank = '0;
     endcase
   logic co_st;
-  assign co_st = st_can_w && (op == O_PTW || op == O_LDM || op == O_LDR) && st.addr[5:3] != rd_bank;
+  // An M-stage SC / AMO write does not ride along with an R-stage load: the
+  // load's index comes from the bypass network, and the SC / AMO completion
+  // (-> writeback bus -> bypass) must not depend on it (combinational loop).
+  logic [2:0] rd_bank_m;
+  assign rd_bank_m = (op == O_PTW) ? pt_addr[5:3] : rq_m_idx[5:3];
+  assign co_st = st_can_w && st.addr[5:3] != rd_bank &&
+                 (op == O_PTW || op == O_LDM || (op == O_LDR && !st.m_op));
   logic st_wr;                     // a store writes the array this cycle
   assign st_wr = (op == O_STW) || co_st;
   assign st_done = st_wr;
+  assign st_done_m = (op == O_STW) ||
+                     (st_can_w && (op == O_PTW || op == O_LDM) && st.addr[5:3] != rd_bank_m);
 
   // array port drive
   always_comb begin
@@ -679,6 +688,8 @@ module kz_dcache
           else $error("dcache: MSHR %0d and %0d both hold line %h", i, j, m_line[i]);
     assert (!fill_v || m_st[fill_id] == M_WAIT)
       else $error("dcache: fill for MSHR %0d in state %0d", fill_id, m_st[fill_id]);
+    assert (!(st.valid && st.m_op) || st_done == st_done_m)
+      else $error("dcache: SC / AMO write done %0d, reported %0d", st_done, st_done_m);
   end
 `endif
 endmodule

@@ -80,6 +80,7 @@ module kz_lsu
   output dc_st_req_t         dc_st,
   output logic               dc_st_urgent,
   input  logic               dc_st_done,
+  input  logic               dc_st_done_m,   // the M-stage SC / AMO write was done (see kz_dcache)
   // IO bus
   output io_req_t            io_req,
   input  io_rsp_t            io_rsp,
@@ -493,6 +494,7 @@ module kz_lsu
       dc_st.addr  = {m_pa[55:3], 3'b000};
       dc_st.data  = ((mu.op == MEM_AMO) ? amo_new : m_wdata) << {m_pa[2:0], 3'b000};
       dc_st.mask  = m_bmask;
+      dc_st.m_op  = 1'b1;
     end else if (drain_v && !s_io[dh]) begin
       dc_st.valid = 1'b1;
       dc_st.addr  = {s_addr[dh], 3'b000};
@@ -527,11 +529,11 @@ module kz_lsu
           m_res = fmt_load(m_raw, m_pa[2:0], mu.msize, mu.munsigned, mu.rd_fp);
         end
         MEM_SC: begin
-          m_done = m_sc_ok ? dc_st_done : 1'b1;
+          m_done = m_sc_ok ? dc_st_done_m : 1'b1;
           m_res  = m_sc_ok ? 64'd0 : 64'd1;
         end
         MEM_AMO: begin
-          m_done = m_have_now && dc_st_done;
+          m_done = m_have_now && dc_st_done_m;
           m_res  = amo_old;
         end
         default: ;

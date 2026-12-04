@@ -988,6 +988,7 @@ package kz_pkg;
     logic [55:0] addr;
     logic [63:0] data;
     logic [7:0]  mask;
+    logic        m_op;     // the M-stage SC / AMO write (not a store-queue drain)
   } dc_st_req_t;
 
   // ROB entry (head view)

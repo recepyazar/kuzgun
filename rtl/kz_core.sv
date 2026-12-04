@@ -186,11 +186,12 @@ module kz_core
   // ======================================================================
   logic [63:0] prf [NUM_PREG];
 
-  function automatic logic [63:0] rd_op(input logic [PREG_W-1:0] p);
+  // skip: a writeback bus left out of the bypass (bit per bus)
+  function automatic logic [63:0] rd_op(input logic [PREG_W-1:0] p, input logic [NUM_WB-1:0] skip = '0);
     logic [63:0] v;
     v = prf[p];
     for (int k = 0; k < NUM_WB; k++)
-      if (wbb[k].valid && wbb[k].wen && wbb[k].pdst == p) v = wbb[k].data;
+      if (!skip[k] && wbb[k].valid && wbb[k].wen && wbb[k].pdst == p) v = wbb[k].data;
     if (p == '0) v = '0;
     return v;
   endfunction
@@ -350,7 +351,7 @@ module kz_core
   // ======================================================================
   logic        lsu_r_valid;
   uop_t        lsu_r_uop;
-  logic        dc_st_done;
+  logic        dc_st_done, dc_st_done_m;
   // D$ load read / response / wait interface
   logic        dc_rq_r_v, dc_rq_r_gnt, dc_rq_m_v, dc_rq_m_gnt;
   logic [11:3] dc_rq_r_idx, dc_rq_m_idx;
@@ -386,7 +387,7 @@ module kz_core
     .dc_wt_req, .dc_wt_addr, .dc_wt_hit, .dc_wt_data, .dc_wt_gone, .dc_wt_mshr, .dc_st_urgent,
     .dc_fill_v, .dc_fill_id, .dc_fill_data,
     .dc_pf_req, .dc_pf_line, .dc_pf_gnt,
-    .dc_st(dc_st), .dc_st_done,
+    .dc_st(dc_st), .dc_st_done, .dc_st_done_m,
     .io_req, .io_rsp,
     .wb(wbb[WB_MEM]), .ldw_valid, .ldw_tag, .cmpl_a(cmpl[INT_PORTS + 2]), .cmpl_m(cmpl[INT_PORTS + 3]),
     .st_commit, .clear_resv, .hd_commit(commit_cnt != 0), .stq_empty, .head_locked,
@@ -412,7 +413,7 @@ module kz_core
     .pf_req(dc_pf_req), .pf_line(dc_pf_line), .pf_gnt(dc_pf_gnt),
     .ptw_req(ptw_m_req), .ptw_addr(ptw_m_addr[55:0]), .ptw_gnt(ptw_m_gnt), .ptw_rvalid(ptw_m_rvalid),
     .ptw_rdata(ptw_m_rdata),
-    .st(dc_st), .st_urgent(dc_st_urgent), .st_done(dc_st_done),
+    .st(dc_st), .st_urgent(dc_st_urgent), .st_done(dc_st_done), .st_done_m(dc_st_done_m),
     .flush_req(dc_flush_req), .flush_done(dc_flush_done),
     .mem_req(dc_req), .mem_rsp(dc_rsp)
   );
@@ -451,7 +452,12 @@ module kz_core
       .clk, .rst_n, .flush,
       .iss_valid(fpq_iss_v[0]), .iss_uop(fpq_iss_u[0]), .r_free(fpu_r_free),
       .r_valid(fpu_r_valid), .r_uop(fpu_r_uop),
-      .r_a(rd_op(fpu_r_uop.prs1)), .r_b(rd_op(fpu_r_uop.prs2)), .r_c(rd_op(fpu_r_uop.prs3)),
+      // not from the FPU's own bus: its moves (fmv) put r_a on that bus in
+      // the same cycle (a combinational loop through the bypass); FPU
+      // results wake their consumers when they are written, so the PRF
+      // holds them by the time a consumer reads its operands
+      .r_a(rd_op(fpu_r_uop.prs1, NUM_WB'(1) << WB_FPU)), .r_b(rd_op(fpu_r_uop.prs2, NUM_WB'(1) << WB_FPU)),
+      .r_c(rd_op(fpu_r_uop.prs3, NUM_WB'(1) << WB_FPU)),
       .frm(csr.frm),
       .wb(wbb[WB_FPU]), .cmpl(cmpl[INT_PORTS + 4])
     );

@@ -47,7 +47,7 @@ against Spike.
 | CoreMark IPC | 0.94 | 1.57 | 2.01 |
 | Dhrystone IPC | 0.95 | 1.65 | 1.75 |
 | CoreMark/MHz | | 3.86 (`rv64gc`), 4.17 (`rv64gcb`) | |
-| Linux 6.6 kernel boot | | 27.35 M cycles | |
+| Linux 6.6 kernel boot | | 27.40 M cycles | |
 
 | Verification (2W) | Result |
 |---|---|
