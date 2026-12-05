@@ -32,7 +32,9 @@ while read -r cfg defs; do
       */directed) mc=5000000 tmo=600 ;;
       *)          mc=2000000 tmo=600 ;;
     esac
-    echo "  $(basename $d): $(MAXCYC=$mc TMO=$tmo JOBS=3 scripts/lockstep_all.sh "$S" "$d" 2>&1 | tail -1)" >> "$LOG"
+    r=$(MAXCYC=$mc TMO=$tmo JOBS=3 scripts/lockstep_all.sh "$S" "$d" 2>&1)
+    echo "  $(basename $d): $(tail -1 <<< "$r")" >> "$LOG"
+    grep -E ' (MISMATCH|HUNG) ' <<< "$r" | head -20 | sed 's/^/      /' >> "$LOG"   # which tests
   done
   if [ "${MEMBENCH:-0}" = 1 ]; then
     echo "  membench: $(TMO=3000 MAXCYC=80000000 JOBS=3 scripts/lockstep_all.sh "$S" build/membench 2>&1 | tail -1)" >> "$LOG"

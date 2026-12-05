@@ -129,7 +129,7 @@ module kz_csr
       12'h106: rd = {32'd0, scounteren};
       12'h10A: rd = senvcfg;
       12'h140: rd = sscratch;
-      12'h141: rd = sepc;
+      12'h141: rd = HAS_C ? sepc : {sepc[63:2], 2'b00};
       12'h142: rd = scause;
       12'h143: rd = stval;
       12'h144: rd = mip_v & mideleg;
@@ -145,7 +145,7 @@ module kz_csr
       12'h30A: rd = menvcfg;
       12'h320: rd = {32'd0, mcountinhibit};
       12'h340: rd = mscratch;
-      12'h341: rd = mepc;
+      12'h341: rd = HAS_C ? mepc : {mepc[63:2], 2'b00};   // IALIGN=32 without C
       12'h342: rd = mcause;
       12'h343: rd = mtval;
       12'h344: rd = mip_v;
@@ -225,6 +225,7 @@ module kz_csr
     if (to_s) t_pc = {stvec[63:2], 2'b00} + ((stvec[0] && t_irq) ? {56'd0, t_code, 2'b00} : 64'd0);
     else      t_pc = {mtvec[63:2], 2'b00} + ((mtvec[0] && t_irq) ? {56'd0, t_code, 2'b00} : 64'd0);
     x_pc = mret ? mepc : sepc;
+    if (!HAS_C) x_pc[1] = 1'b0;
   end
 
   // MPP / SPP legalisation (as Spike): no U -> M; reserved 2 or S without S -> U

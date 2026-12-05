@@ -273,6 +273,10 @@ module kz_core
                 .pred_taken(xu[0].pred_taken), .pred_target(xu[0].pred_target),
                 .taken(br_taken), .next_pc(br_next), .link(br_link), .mispredict(br_misp));
   assign x0_is_br = (xu[0].fu == FU_BRU);
+  // without C (IALIGN=32) a taken branch / jump to a target with bit 1 set
+  // raises instruction-address-misaligned on the branch itself
+  logic br_misal;
+  assign br_misal = !HAS_C && x0_is_br && br_taken && br_next[1];
 
   for (genvar p = 0; p < INT_PORTS; p++) begin : g_iwb
     always_comb begin
@@ -285,9 +289,12 @@ module kz_core
       cmpl[p].valid   = xv[p] && !flush;
       cmpl[p].rob_idx = xu[p].rob_idx;
       if (p == 0) begin
-        cmpl[p].mispredict = x0_is_br && br_misp;
+        cmpl[p].mispredict = x0_is_br && br_misp && !br_misal;
         cmpl[p].taken      = x0_is_br && br_taken;
         cmpl[p].target     = br_next;
+        if (br_misal) begin
+          cmpl[p].exc = 1'b1; cmpl[p].cause = EXC_IADDR_MISALIGN; cmpl[p].tval = br_next;
+        end
       end
     end
   end
@@ -299,7 +306,7 @@ module kz_core
     logic [ROB_W-1:0] age_x, age_p;
     age_x = xu[0].rob_idx - rob_head;
     age_p = pend_idx - rob_head;
-    bk_redirect.valid = xv[0] && x0_is_br && br_misp && !flush && (!pend_v || age_x < age_p);
+    bk_redirect.valid = xv[0] && x0_is_br && br_misp && !br_misal && !flush && (!pend_v || age_x < age_p);
     bk_redirect.pc    = br_next;
     // indirect-jump target training
     x_btb_upd = '0;
