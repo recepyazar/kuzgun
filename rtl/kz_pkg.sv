@@ -949,6 +949,8 @@ package kz_pkg;
   localparam int ST_LD_EARLY    = 48;  // loads whose consumers were woken early (from the A stage)
   localparam int ST_BP_WAIT     = 49;  // decode cycles waiting for predictor array words
   localparam int ST_BP_UQFULL   = 50;  // commit cycles a control-flow instruction waited for the predictor update queue
+  localparam int ST_RET         = 51;  // committed returns (predicted by the RAS)
+  localparam int ST_RET_MISP    = 52;  // ... of which mispredicted
 
   // Run-time "chicken bits" for the memory hierarchy (simulator plusargs
   // +no-l2 +no-nb +no-pf +pf-dist=N +no-inb +no-ipf), so one build covers every

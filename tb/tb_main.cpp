@@ -323,6 +323,12 @@ int main(int argc, char **argv) {
            inst ? 1000.0 * brm / inst : 0.0);
     printf("[kuzgun] indirect/ret=%llu mispredicts=%llu decode-redirects=%llu\n",
            (unsigned long long)jr, (unsigned long long)jrm, (unsigned long long)top->perf_dec_redirect);
+    {
+      uint64_t rt = st[51], rtm = st[52], ij = jr - rt, ijm = jrm - rtm;   // ST_RET, ST_RET_MISP
+      printf("[kuzgun]   returns (RAS)=%llu mispredicts=%llu accuracy=%.3f%% | other indirect (ITTAGE / BTB)=%llu mispredicts=%llu accuracy=%.3f%%\n",
+             (unsigned long long)rt, (unsigned long long)rtm, rt ? 100.0 * (rt - rtm) / rt : 100.0,
+             (unsigned long long)ij, (unsigned long long)ijm, ij ? 100.0 * (ij - ijm) / ij : 100.0);
+    }
     print_mem_stats(inst, cycles);
     print_topdown();
   }

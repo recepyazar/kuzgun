@@ -741,6 +741,11 @@ module kz_core
 `ifdef KZ_TRACE
   import "DPI-C" function void kz_stat(input int id, input int n);
   always_ff @(posedge clk) if (rst_n) begin
+    for (int i = 0; i < COMMIT_W; i++)
+      if (cvec[i] && hd[i].uop.cf == CF_RET) begin
+        kz_stat(ST_RET, 1);
+        if (hd[i].mispred) kz_stat(ST_RET_MISP, 1);
+      end
     if (commit_cnt == 0 && !t_valid) begin
       kz_stat(ST_ROB_STALL, 1);
       if (hd_valid[0] && hd[0].done && !hd[0].exc && hd[0].uop.cf != CF_NONE && !bp_ready) kz_stat(ST_BP_UQFULL, 1);
