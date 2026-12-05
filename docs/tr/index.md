@@ -42,7 +42,7 @@ Daha fazla sayı için [Sonuçlar](results.md).
 |---|---|
 | simülatörü derleyip program çalıştırmak | [Başlarken](getting-started.md) |
 | Linux boot etmek ya da içinde komut yazmak | [Linux çalıştırma](linux.md) |
-| mikromimariyi anlamak | [Mimari](ARCHITECTURE.md), [Pipeline](PIPELINE.md) |
+| mikromimariyi anlamak | [Mimari](ARCHITECTURE.md), [Pipeline](PIPELINE.md), [Bir komutun yolculuğu](walkthrough.md) |
 | daha küçük ya da farklı bir çekirdek derlemek | [Yapılandırma](configuration.md) |
 | nasıl test edildiğini görmek | [Doğrulama](VERIFICATION.md) |
 | alan tahmini yapmak / sentezlemek | [Sentez](synthesis.md) |

@@ -89,6 +89,7 @@ Build variants, e.g. `make sim CFG=2W DEFS="-DKZ_BP_DIR=1 -DKZ_HAS_F=0"`:
 | [Getting started](https://recepyazar.github.io/kuzgun/en/getting-started/) | requirements, building, running programs |
 | [Architecture](https://recepyazar.github.io/kuzgun/en/ARCHITECTURE/) | microarchitecture, branch prediction, memory hierarchy |
 | [Pipeline](https://recepyazar.github.io/kuzgun/en/PIPELINE/) | cycle-by-cycle diagram: stages, pipeline registers, redirects |
+| [An instruction's journey](https://recepyazar.github.io/kuzgun/en/walkthrough/) | stage by stage: what each block does to an instruction |
 | [Configuration](https://recepyazar.github.io/kuzgun/en/configuration/) | presets and build knobs |
 | [Verification](https://recepyazar.github.io/kuzgun/en/VERIFICATION/) | methods, campaigns, CI, coverage gaps |
 | [Running Linux](https://recepyazar.github.io/kuzgun/en/linux/) | boot test, busybox, user-space tests |

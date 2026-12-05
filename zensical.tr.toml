@@ -14,6 +14,7 @@ nav = [
   { "Tasarım" = [
     { "Mimari" = "ARCHITECTURE.md" },
     { "Pipeline" = "PIPELINE.md" },
+    { "Bir komutun yolculuğu" = "walkthrough.md" },
     { "Yapılandırma" = "configuration.md" },
   ] },
   { "Doğrulama" = "VERIFICATION.md" },

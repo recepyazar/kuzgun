@@ -40,7 +40,7 @@ More numbers in [Results](results.md).
 |---|---|
 | build the simulator and run programs | [Getting started](getting-started.md) |
 | boot Linux, or type commands into it | [Running Linux](linux.md) |
-| understand the microarchitecture | [Architecture](ARCHITECTURE.md), [Pipeline](PIPELINE.md) |
+| understand the microarchitecture | [Architecture](ARCHITECTURE.md), [Pipeline](PIPELINE.md), [An instruction's journey](walkthrough.md) |
 | build a smaller or different core | [Configuration](configuration.md) |
 | see how it is tested | [Verification](VERIFICATION.md) |
 | estimate area / synthesise | [Synthesis](synthesis.md) |
