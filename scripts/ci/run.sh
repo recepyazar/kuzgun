@@ -91,7 +91,8 @@ case $JOB in
     export OUT=$OUTD/fuzz
     campaign "$2" 40 scripts/fuzz.sh "$S"
     p=$(grep -c ^PASS "$OUT/results.txt"); sl=$(grep -c ^SLOW "$OUT/results.txt"); f=$(grep -c ^FAIL "$OUT/results.txt")
-    r="fuzz shard $1: PASS=$p SLOW=$sl FAIL=$f (seeds from $SEED_BASE)"
+    hg=$(grep -c ^HUNG "$OUT/results.txt")
+    r="fuzz shard $1: PASS=$p SLOW=$sl HUNG=$hg FAIL=$f (seeds from $SEED_BASE)"
     [ "$f" = 0 ] && good "$r" || { bad "$r"; grep ^FAIL "$OUT/results.txt" | head -5 | cut -c1-300 | sed 's/^/      /' | tee -a "$SUM"; }
     ;;
   stress|xrand)
@@ -108,7 +109,7 @@ case $JOB in
     list=$1 i=$2 n=$3
     grep -v '^\s*#' "$list" | grep -v '^\s*$' | awk -v i="$i" -v n="$n" '(NR - 1) % n == i' > "$OUTD/configs.lst"
     note "configurations: $(wc -l < "$OUTD/configs.lst") of $list"
-    FUZZ=${FUZZ:-40} FUZZ_SEED=$SEED_BASE BJOBS=2 scripts/cfg_matrix.sh "$OUTD/configs.lst" "$OUTD/matrix.log" > "$OUTD/matrix.out" 2>&1
+    KEEP_FAILS=$OUTD FUZZ=${FUZZ:-40} FUZZ_SEED=$SEED_BASE BJOBS=2 scripts/cfg_matrix.sh "$OUTD/configs.lst" "$OUTD/matrix.log" > "$OUTD/matrix.out" 2>&1
     cur=""
     while IFS= read -r l; do
       case $l in

@@ -6,6 +6,7 @@
 # configuration, so every line must come out with MISMATCH=0.
 # usage: scripts/cfg_matrix.sh <list> [out.log]
 # env:   FUZZ (seeds per configuration, default 60), FUZZ_SEED (first seed, default 30000), BJOBS (parallel builds, default 2),
+#        KEEP_FAILS (copy failing fuzz programs into this directory),
 #        MEMBENCH=1 (also the memory microbenchmarks, long)
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,6 +43,10 @@ while read -r cfg defs; do
   tag=$(printf '%s %s' "$cfg" "$defs" | md5sum | cut -c1-8)
   rm -rf "build/fuzz_m_$tag"
   echo "  $(OUT=build/fuzz_m_$tag JOBS=3 scripts/fuzz.sh "$S" "${FUZZ:-60}" "${FUZZ_SEED:-30000}" | tail -1)" >> "$LOG"
+  grep ^FAIL "build/fuzz_m_$tag/results.txt" 2>/dev/null | head -5 | cut -c1-300 | sed 's/^/      /' >> "$LOG"
+  if [ -n "${KEEP_FAILS:-}" ] && ls "build/fuzz_m_$tag/fail/"* >/dev/null 2>&1; then
+    mkdir -p "$KEEP_FAILS/fuzz_m_$tag" && cp "build/fuzz_m_$tag/fail/"* "$KEEP_FAILS/fuzz_m_$tag/"
+  fi
   echo "  coremark: $("$S" +elf=build/bench/coremark.riscv +uart-quiet 2>&1 | grep -oE 'IPC=[0-9.]+|accuracy=[0-9.]+%' | tr '\n' ' ')" >> "$LOG"
 done < build/.cfg_matrix.lst
 grep -c "MISMATCH=[1-9]" "$LOG" | sed 's/^/configurations with mismatches: /' >> "$LOG"
