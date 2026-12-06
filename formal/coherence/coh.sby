@@ -1,0 +1,28 @@
+# Abstract coherence protocol model (formal/coherence/coh_model.sv):
+# 2 MESI L1s, inclusive L2 with a directory, A/B/C/D/E channels, one line.
+# run: (cd formal/coherence && PATH=../../tools/install/bin:../../tools/install/venv/bin:$PATH sby -f coh.sby bmc)
+[tasks]
+cover
+bmc
+prove
+
+[options]
+cover: mode cover
+cover: depth 30
+bmc: mode bmc
+bmc: depth 40
+prove: mode prove
+prove: depth 20
+prove: aigsmt z3
+
+[engines]
+cover: smtbmc z3
+bmc: abc bmc3
+prove: abc pdr
+
+[script]
+read_slang --top coh_model coh_model.sv
+prep -top coh_model
+
+[files]
+coh_model.sv
