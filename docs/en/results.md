@@ -260,3 +260,16 @@ immediate-update setting (`make bp`), *Pipeline* is the full 2W core.
 | spmv      | 85.091 % | 85.394 % | 85.49 % |
 | qsort (random data) | 84.126 % | 84.079 % | 84.04 % |
 | Linux boot (4.1M br.) | – | – | 99.28 % |
+
+Returns (RAS, 16 entries) and the other indirect jumps (ITTAGE, BTB
+fallback), 2W pipeline:
+
+| Workload | Returns | Return accuracy | Other indirect | Accuracy |
+|---|---|---|---|---|
+| CoreMark | 4 540 | 99.98 % | 18 920 | 99.35 % |
+| Dhrystone | 5 163 | 99.98 % | 5 172 | 98.47 % |
+| Linux boot | 525 595 | 98.01 % | 297 282 | 97.47 % |
+
+On the Linux boot returns are harder, most likely because traps and context
+switches break the call / return pairing the RAS relies on (not measured
+separately); the benchmarks miss only about one return each.

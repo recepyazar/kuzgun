@@ -274,3 +274,16 @@ dağıtıldığı haliyle), anında güncelleme (immediate update) ile koşuldu.
 | spmv      | 85.091 % | 85.394 % | 85.49 % |
 | qsort (rastgele veri) | 84.126 % | 84.079 % | 84.04 % |
 | Linux boot (4.1M dallanma) | – | – | 99.28 % |
+
+Return'ler (RAS, 16 giriş) ve diğer dolaylı atlamalar (ITTAGE, yedeği BTB),
+2W pipeline:
+
+| İş yükü | Return | Return doğruluğu | Diğer dolaylı | Doğruluk |
+|---|---|---|---|---|
+| CoreMark | 4 540 | %99.98 | 18 920 | %99.35 |
+| Dhrystone | 5 163 | %99.98 | 5 172 | %98.47 |
+| Linux boot | 525 595 | %98.01 | 297 282 | %97.47 |
+
+Linux boot'unda return'ler daha zor; büyük olasılıkla trap'ler ve bağlam
+değişimleri RAS'ın dayandığı call / return eşleşmesini bozuyor (ayrıca
+ölçülmedi); benchmark'lar yalnızca birer return kaçırıyor.
