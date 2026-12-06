@@ -22,7 +22,7 @@ module kz_rob
 );
   // separate arrays (instead of an array of rob_entry_t) so that completion
   // writes are whole-element writes
-  uop_t          e_uop   [ROB_SIZE];
+  rob_uop_t      e_uop   [ROB_SIZE];
   logic          e_done  [ROB_SIZE];
   logic          e_exc   [ROB_SIZE];
   logic [5:0]    e_cause [ROB_SIZE];
@@ -62,7 +62,7 @@ module kz_rob
       na = 0;
       for (int i = 0; i < DEC_W; i++) begin
         if (al_valid[i]) begin
-          e_uop[t]   <= al_uop[i];
+          e_uop[t]   <= to_rob_uop(al_uop[i]);
           // decode-time exceptions and NOP-class uops complete immediately
           e_done[t]  <= (al_uop[i].fu == FU_NOP);
           e_exc[t]   <= al_uop[i].exc;

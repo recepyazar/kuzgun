@@ -536,16 +536,16 @@ module kz_core
   logic        cvec [COMMIT_W];     // which head entries commit this cycle
 
   always_comb begin
-    uop_t h0;
+    rob_uop_t h0;
     logic stop, cf_seen;
     h0 = hd[0].uop;
 
     for (int i = 0; i < COMMIT_W; i++) cvec[i] = 1'b0;
     flush = 1'b0; fe_redirect = '0;
     tlb_flush = 1'b0; ic_flush = 1'b0;
-    c_valid = 1'b0; c_op = h0.op[1:0]; c_addr = h0.instr[31:20];
-    c_src = h0.rs1_en ? prf[h0.prs1] : h0.imm;
-    c_we  = (h0.op[1:0] == 2'd1) || (h0.instr[19:15] != 5'd0);
+    c_valid = 1'b0; c_op = h0.op[1:0]; c_addr = h0.raw[31:20];
+    c_src = h0.rs1_en ? prf[h0.prs1] : {59'd0, h0.raw[19:15]};   // CSR*I: zimm
+    c_we  = (h0.op[1:0] == 2'd1) || (h0.raw[19:15] != 5'd0);
     t_valid = 1'b0; t_irq = 1'b0; t_code = '0; t_epc = h0.pc; t_tval = '0;
     mret = 1'b0; sret = 1'b0;
     sys_wb = 1'b0;
@@ -652,7 +652,7 @@ module kz_core
     fflags_acc = '0; fs_dirty = 1'b0;
     bp_commit = '0;
     for (int i = 0; i < COMMIT_W; i++) begin
-      uop_t u;
+      rob_uop_t u;
       u = hd[i].uop;
       cm[i] = '{valid: cvec[i], rd_en: u.rd_en, rd_fp: u.rd_fp, rd: u.rd, pdst: u.pdst, old_pdst: u.old_pdst};
       if (cvec[i]) begin
@@ -730,8 +730,7 @@ module kz_core
     if (commit_cnt != 0 || t_valid) stall_cnt <= '0; else stall_cnt <= stall_cnt + 1;
     for (int i = 0; i < COMMIT_W; i++)
       if (cvec[i] && hd[i].mispred && hd[i].uop.op == BR_JALR && hd[i].uop.fu == FU_BRU)
-        $display("JMISP pc=%h cf=%0d pred_t=%b pred_tgt=%h actual=%h", hd[i].uop.pc, hd[i].uop.cf,
-                 hd[i].uop.pred_taken, hd[i].uop.pred_target, hd[i].target);
+        $display("JMISP pc=%h cf=%0d actual=%h", hd[i].uop.pc, hd[i].uop.cf, hd[i].target);
     if (stall_cnt == 16'd2000)
       $display("COMMIT STALL: head pc=%h fu=%0d op=%0d done=%b rob_cnt=%0d stq_empty=%b sy=%0d",
                hd[0].uop.pc, hd[0].uop.fu, hd[0].uop.op, hd[0].done, rob_count, stq_empty, sy_st);

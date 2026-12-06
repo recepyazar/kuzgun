@@ -993,9 +993,34 @@ package kz_pkg;
     logic        m_op;     // the M-stage SC / AMO write (not a store-queue drain)
   } dc_st_req_t;
 
+  // What commit needs of a uop (the ROB keeps only this, not the whole uop_t):
+  // CSR instructions take their address / zimm / rs1-is-x0 from raw (they are
+  // never compressed, so raw is the 32-bit instruction).
+  typedef struct packed {
+    logic [63:0]       pc;
+    logic [31:0]       raw;
+    logic              rvc;
+    fu_e               fu;
+    logic [5:0]        op;
+    cf_e               cf;
+    logic [4:0]        rd;
+    logic              rd_en;
+    logic              rd_fp;
+    logic              exc;
+    logic              rs1_en;
+    logic [PREG_W-1:0] prs1;
+    logic [PREG_W-1:0] pdst;
+    logic [PREG_W-1:0] old_pdst;
+  } rob_uop_t;
+
+  function automatic rob_uop_t to_rob_uop(input uop_t u);
+    return '{pc: u.pc, raw: u.raw, rvc: u.rvc, fu: u.fu, op: u.op, cf: u.cf, rd: u.rd, rd_en: u.rd_en,
+             rd_fp: u.rd_fp, exc: u.exc, rs1_en: u.rs1_en, prs1: u.prs1, pdst: u.pdst, old_pdst: u.old_pdst};
+  endfunction
+
   // ROB entry (head view)
   typedef struct packed {
-    uop_t        uop;
+    rob_uop_t    uop;
     logic        done;
     logic        exc;
     logic [5:0]  cause;
