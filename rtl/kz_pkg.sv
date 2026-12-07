@@ -736,6 +736,57 @@ package kz_pkg;
     logic [511:0]     rdata;
   } line_rsp_t;
 
+  // ------------------------------------------------------------------------
+  // Coherence channels between the L1s and the L2 (multicore, M3; used only
+  // when COH = NUM_HARTS > 1).  TileLink-C style: every channel is a
+  // valid / ready pair; a message moves in a cycle with both high.
+  // Permissions: N (none = I), B (branch = S), T (trunk = E or M).
+  // Priority (deadlock freedom): E > D > C > B > A — a channel may wait only
+  // on higher-priority channels.  One active transaction per line at the L2;
+  // the L2 closes it when the GrantAck (E) arrives.
+  // Protocol: plans/tr/coherence_spec.md, model: formal/coherence.
+  // ------------------------------------------------------------------------
+  localparam int COH = (NUM_HARTS > 1) ? 1 : 0;
+  localparam int SRC_W  = MID_W;               // requester: {hart, MID_IC / MID_DC | MSHR}
+  localparam int SINK_W = 4;                   // L2 transaction (MSHR) number
+  typedef enum logic [1:0] { A_NTOB, A_NTOT, A_BTOT, A_GET } a_op_e;
+  typedef enum logic [1:0] { C_PACK, C_PACKD, C_REL, C_RELD } c_op_e;   // ProbeAck(Data), Release(Data)
+  typedef enum logic [1:0] { D_GRANT, D_GRANTD, D_ACCD, D_RELACK } d_op_e;
+  // shrink parameter of ProbeAck / Release: what the L1 had -> what it keeps
+  typedef enum logic [2:0] { SH_TTOB, SH_TTON, SH_BTON, SH_TTOT, SH_BTOB, SH_NTON } shrink_e;
+
+  typedef struct packed {
+    logic              valid;
+    a_op_e             op;
+    logic [55:6]       line;
+    logic [SRC_W-1:0]  source;
+  } coh_a_t;
+  typedef struct packed {                     // L2 -> one L1
+    logic              valid;
+    logic              to_n;                  // Probe(toN), else Probe(toB)
+    logic [55:6]       line;
+  } coh_b_t;
+  typedef struct packed {
+    logic              valid;
+    c_op_e             op;
+    shrink_e           param;
+    logic [55:6]       line;
+    logic [SRC_W-1:0]  source;
+    logic [511:0]      data;                  // C_PACKD / C_RELD
+  } coh_c_t;
+  typedef struct packed {                     // L2 -> one L1
+    logic              valid;
+    d_op_e             op;
+    logic              to_t;                  // Grant(Data): T, else B
+    logic [SRC_W-1:0]  source;                // the requester's id (routes the message)
+    logic [SINK_W-1:0] sink;                  // L2 transaction, echoed in the GrantAck
+    logic [511:0]      data;                  // D_GRANTD / D_ACCD
+  } coh_d_t;
+  typedef struct packed {
+    logic              valid;
+    logic [SINK_W-1:0] sink;
+  } coh_e_t;
+
   // Memory hierarchy sizes (see rtl/kz_memsys.sv, rtl/kz_l2.sv, rtl/kz_dcache.sv)
   // ISA knobs (override with -DKZ_<NAME>=0): an extension that is off is not
   // built (its instructions are illegal).  D needs F; S needs U.
