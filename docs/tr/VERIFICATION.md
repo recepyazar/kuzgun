@@ -96,7 +96,10 @@ GitHub Actions aynı script'leri koşar (`scripts/ci/`); her iş yerelde de
   * 5'er saatlik 6 fuzz ve 3 bellek-sistemi stres parçası, 1 X-randomize
     stres parçası
   * konfigürasyon matrisi (`scripts/cfg/phase2.lst` + `phase3.lst`), iş
-    başına bir konfigürasyon
+    başına bir konfigürasyon; varsayılan ISA testlerinin (rv64gc + Zba/Zbb/Zbs
+    için derlenmiş) yanında rv64imac için derlenmiş hallerini de koşar
+    (`build/isa_imac`, yalnızca fiziksel bellek testleri), böylece F / D / B'siz
+    konfigürasyonlar çalıştırabildikleri kod üzerinde denenir
   * kaynaktan derlenen Linux (Linux 6.6 + OpenSBI 1.5.1, önbellekli), boot,
     kullanıcı alanı testleri ve busybox self-test'i
     (`sw/linux/bb_selftest.sh`), hepsi lock-step

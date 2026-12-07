@@ -27,7 +27,8 @@ while read -r cfg defs; do
   # cycles, the longest directed test ~330k; a test that uses a disabled
   # extension loops on illegal-instruction traps (identical on Spike) and
   # must reach the limit long before the wall-clock timeout (else: HUNG)
-  for d in build/isa build/arch/elf build/bench_cs build/directed; do
+  for d in build/isa build/isa_imac build/arch/elf build/bench_cs build/directed; do
+    [ -d "$d" ] || continue
     case $d in
       */bench_cs) mc=20000000 tmo=1500 ;;
       */directed) mc=5000000 tmo=600 ;;

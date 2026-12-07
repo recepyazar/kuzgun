@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Build riscv-tests ISA suites (p = physical, v = virtual memory) with clang/lld.
 # usage: scripts/build_isa_tests.sh <riscv-tests dir> <out dir>
+# env:   MARCH / MABI (default rv64gc_zba_zbb_zbs / lp64d), P_SUITES / V_SUITES
+#        (suite lists), e.g. for the MIN / TINY presets:
+#        MARCH=rv64imac MABI=lp64 P_SUITES="rv64ui rv64um rv64ua rv64uc rv64mi rv64si" \
+#        V_SUITES="rv64ui rv64um rv64ua rv64uc" scripts/build_isa_tests.sh <rt> build/isa_imac
 set -e
 RT=${1:?riscv-tests dir}
 OUT=${2:?out dir}
 mkdir -p "$OUT"
-CC="clang --target=riscv64-unknown-elf -march=rv64gc_zba_zbb_zbs -mabi=lp64d -mcmodel=medany -mno-relax"
+CC="clang --target=riscv64-unknown-elf -march=${MARCH:-rv64gc_zba_zbb_zbs} -mabi=${MABI:-lp64d} -mcmodel=medany -mno-relax"
 CFLAGS="-static -nostdlib -nostartfiles -fuse-ld=lld -Wno-unused-command-line-argument"
 
 # env/p declares `.weak stvec_handler; .weak mtvec_handler`; tests that
@@ -42,6 +46,6 @@ build_v() {
       -o "$OUT/$s-v-$t" 2>/dev/null || echo "build fail: $s-v-$t"
   done
 }
-for s in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64uzba rv64uzbb rv64uzbs rv64mi rv64si; do build_p $s; done
-for s in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64uzba rv64uzbb rv64uzbs; do build_v $s; done
+for s in ${P_SUITES-rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64uzba rv64uzbb rv64uzbs rv64mi rv64si}; do build_p $s; done
+for s in ${V_SUITES-rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64uzba rv64uzbb rv64uzbs}; do build_v $s; done
 ls "$OUT" | wc -l
