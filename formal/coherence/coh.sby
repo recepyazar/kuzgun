@@ -13,6 +13,7 @@ bmc: mode bmc
 bmc: depth 40
 prove: mode prove
 prove: depth 20
+bmc: aigsmt z3
 prove: aigsmt z3
 
 [engines]
