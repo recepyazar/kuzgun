@@ -355,9 +355,10 @@ Hiçbir dizi reset'lenmez; valid bitleri, yer değiştirme durumu ve flash clear
 | TAGE useful bitleri (12) | her biri 2048 x 1 | 1R1W | güncelleme okuması, güncelleme yazması veya reset taraması |
 | SC GEHL tabloları (9) | 512..1024 x 6 veya 12 | 2R1W | aynı |
 | ITTAGE tabloları (4) | her biri 256 x 77 | 2R1W | aynı |
+| ROB uop yükü, DEC_W banka | her biri ROB_SIZE/DEC_W x 139 (2W) | 1R1W | allocation yazması + head okuması (bir sonraki head ile adreslenir; okunan satıra aynı cycle'daki yazma bypass edilir) |
 
-TLB'ler (8 girdili tam ilişkili CAM'ler), döngü predictor'ı, RAS ve
-kuyruklar flop'tur.
+TLB'ler (8 girdili tam ilişkili CAM'ler), döngü predictor'ı, RAS,
+kuyruklar ve ROB'un completion'da yazılan alanları flop'tur.
 
 ## B eklentisi (Zba + Zbb + Zbs)
 

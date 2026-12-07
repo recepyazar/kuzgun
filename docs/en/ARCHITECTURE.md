@@ -333,9 +333,10 @@ flash clear stay in flops next to it.
 | TAGE useful bits (12) | 2048 x 1 each | 1R1W | update read, update write or reset sweep |
 | SC GEHL tables (9) | 512..1024 x 6 or 12 | 2R1W | same |
 | ITTAGE tables (4) | 256 x 77 each | 2R1W | same |
+| ROB uop payload, DEC_W banks | ROB_SIZE/DEC_W x 139 each (2W) | 1R1W | allocation write + head read (addressed with the next head; a write to the row being read is bypassed) |
 
-TLBs (8-entry fully associative CAMs), the loop predictor, the RAS and the
-queues are flops.
+TLBs (8-entry fully associative CAMs), the loop predictor, the RAS, the
+queues and the ROB fields written at completion are flops.
 
 ## B extension (Zba + Zbb + Zbs)
 
