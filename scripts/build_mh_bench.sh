@@ -35,4 +35,12 @@ for h in $(seq 0 $((NH - 1))); do
     "$HERE/sw/common/crt.S" "$HERE/sw/common/syscalls.c" "$HERE/sw/mh/stream.c" \
     -o "$OUT/stream_$h" 2> "$OUT/stream_$h.err" || { echo "build fail: stream_$h"; cat "$OUT/stream_$h.err"; exit 1; }
 done
+# random coherence stress (shared data: needs the coherent build, NUM_HARTS = NH)
+for h in $(seq 0 $((NH - 1))); do
+  $CC -O2 -static -nostdlib -ffreestanding -fno-builtin-printf -fno-common -fuse-ld=lld \
+    -DPREALLOCATE=1 -DKZ_MH=1 -DNH=$NH -I"$HERE/sw/include" -I"$HERE/sw/common" -T"$OUT/test_$h.ld" \
+    -Wno-unused-command-line-argument -std=gnu99 \
+    "$HERE/sw/common/crt.S" "$HERE/sw/common/syscalls.c" "$HERE/sw/mh/stress.c" \
+    -o "$OUT/stress_$h" 2> "$OUT/stress_$h.err" || { echo "build fail: stress_$h"; cat "$OUT/stress_$h.err"; exit 1; }
+done
 ls "$OUT"
