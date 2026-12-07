@@ -185,13 +185,15 @@ module kz_l2c
             l_data[set_of(c.line)][w]  <= c.data;
             l_dirty[set_of(c.line)][w] <= 1'b1;
           end
+          // (whole-element updates: Verilator 5.028 mis-schedules bit
+          // writes into array elements)
           unique case (c.param)
             SH_TTOB: begin
-              l_shr[set_of(c.line)][w][c_h] <= 1'b1;
+              l_shr[set_of(c.line)][w] <= l_shr[set_of(c.line)][w] | (N'(1) << c_h);
               if (l_ov[set_of(c.line)][w] && l_own[set_of(c.line)][w] == c_h) l_ov[set_of(c.line)][w] <= 1'b0;
             end
             SH_TTON, SH_BTON, SH_NTON: begin
-              l_shr[set_of(c.line)][w][c_h] <= 1'b0;
+              l_shr[set_of(c.line)][w] <= l_shr[set_of(c.line)][w] & ~(N'(1) << c_h);
               if (l_ov[set_of(c.line)][w] && l_own[set_of(c.line)][w] == c_h) l_ov[set_of(c.line)][w] <= 1'b0;
             end
             default: ;                                 // TtoT / BtoB: no change
@@ -293,7 +295,7 @@ module kz_l2c
             unique case (x_op)
               A_NTOB: if (l_ov[s][x_way] || l_shr[s][x_way] != '0) begin
                         d.to_t = 1'b0;
-                        l_shr[s][x_way][x_h] <= 1'b1;
+                        l_shr[s][x_way] <= l_shr[s][x_way] | (N'(1) << x_h);
                       end else begin
                         l_ov[s][x_way] <= 1'b1; l_own[s][x_way] <= x_h;   // nobody else: E
                       end

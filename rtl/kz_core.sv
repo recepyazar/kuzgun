@@ -12,6 +12,17 @@ module kz_core
   input  line_rsp_t    ic_rsp,
   output line_req_t    dc_req,
   input  line_rsp_t    dc_rsp,
+  // D$ coherence channels (COH: instead of dc_req / dc_rsp)
+  output coh_a_t       dc_a,
+  input  logic         dc_a_rdy,
+  input  coh_b_t       dc_b,
+  output logic         dc_b_rdy,
+  output coh_c_t       dc_c,
+  input  logic         dc_c_rdy,
+  input  coh_d_t       dc_d,
+  output logic         dc_d_rdy,
+  output coh_e_t       dc_e,
+  input  logic         dc_e_rdy,
   output io_req_t      io_req,
   input  io_rsp_t      io_rsp,
   // interrupts / time
@@ -423,7 +434,9 @@ module kz_core
     .ptw_rdata(ptw_m_rdata),
     .st(dc_st), .st_urgent(dc_st_urgent), .st_done(dc_st_done), .st_done_m(dc_st_done_m),
     .flush_req(dc_flush_req), .flush_done(dc_flush_done),
-    .mem_req(dc_req), .mem_rsp(dc_rsp)
+    .mem_req(dc_req), .mem_rsp(dc_rsp),
+    .coh_a(dc_a), .coh_a_rdy(dc_a_rdy), .coh_b(dc_b), .coh_b_rdy(dc_b_rdy), .coh_c(dc_c), .coh_c_rdy(dc_c_rdy),
+    .coh_d(dc_d), .coh_d_rdy(dc_d_rdy), .coh_e(dc_e), .coh_e_rdy(dc_e_rdy)
   );
 
   kz_ptw u_ptw (

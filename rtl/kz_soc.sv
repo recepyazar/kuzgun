@@ -42,6 +42,12 @@ module kz_soc
   logic         fast_idle;    // +fast-idle: jump mtime to the next mtimecmp while every hart idles
   logic [63:0]  mtime, mtimecmp [NH];
   perf_t        perf [NH];
+  // D$ coherence channels (COH)
+  coh_a_t dca [NH]; logic dca_rdy [NH];
+  coh_b_t dcb [NH]; logic dcb_rdy [NH];
+  coh_c_t dcc [NH]; logic dcc_rdy [NH];
+  coh_d_t dcd [NH]; logic dcd_rdy [NH];
+  coh_e_t dce [NH]; logic dce_rdy [NH];
   logic         st_v [NH];
   logic [55:0]  st_a [NH];
   logic [63:0]  st_d [NH];
@@ -103,6 +109,8 @@ module kz_soc
     kz_core u_core (
       .clk, .rst_n, .mem_cfg,
       .ic_req(ic_req[h]), .ic_rsp(ic_rsp[h]), .dc_req(dc_req[h]), .dc_rsp(dc_rsp[h]),
+      .dc_a(dca[h]), .dc_a_rdy(dca_rdy[h]), .dc_b(dcb[h]), .dc_b_rdy(dcb_rdy[h]), .dc_c(dcc[h]),
+      .dc_c_rdy(dcc_rdy[h]), .dc_d(dcd[h]), .dc_d_rdy(dcd_rdy[h]), .dc_e(dce[h]), .dc_e_rdy(dce_rdy[h]),
       .io_req(io_req[h]), .io_rsp(io_rsp[h]),
       .mtip(mtip[h]), .msip(msip[h]), .meip(1'b0), .seip(1'b0), .mtime, .hartid(HID_W'(h)),
       .dbg_st_valid(st_v[h]), .dbg_st_addr(st_a[h]), .dbg_st_data(st_d[h]), .dbg_st_mask(st_m[h]),
@@ -125,7 +133,9 @@ module kz_soc
   // ------------------------------------------------------------------ memory
   kz_memsys u_mem (
     .clk, .rst_n, .cfg(mem_cfg), .mem_lat, .mem_ii, .mem_jitter, .mem_stall, .stress_seed,
-    .ic_req, .ic_rsp, .dc_req, .dc_rsp
+    .ic_req, .ic_rsp, .dc_req, .dc_rsp,
+    .dc_a(dca), .dc_a_rdy(dca_rdy), .dc_b(dcb), .dc_b_rdy(dcb_rdy), .dc_c(dcc), .dc_c_rdy(dcc_rdy),
+    .dc_d(dcd), .dc_d_rdy(dcd_rdy), .dc_e(dce), .dc_e_rdy(dce_rdy)
   );
 
   // ------------------------------------------------------------------ IO

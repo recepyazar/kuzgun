@@ -23,8 +23,42 @@ module kz_memsys
   input  line_req_t   ic_req [NUM_HARTS],
   output line_rsp_t   ic_rsp [NUM_HARTS],
   input  line_req_t   dc_req [NUM_HARTS],
-  output line_rsp_t   dc_rsp [NUM_HARTS]
+  output line_rsp_t   dc_rsp [NUM_HARTS],
+  // COH: the D$s talk to the coherent L2 on channels A..E
+  input  coh_a_t      dc_a [NUM_HARTS],
+  output logic        dc_a_rdy [NUM_HARTS],
+  output coh_b_t      dc_b [NUM_HARTS],
+  input  logic        dc_b_rdy [NUM_HARTS],
+  input  coh_c_t      dc_c [NUM_HARTS],
+  output logic        dc_c_rdy [NUM_HARTS],
+  output coh_d_t      dc_d [NUM_HARTS],
+  input  logic        dc_d_rdy [NUM_HARTS],
+  input  coh_e_t      dc_e [NUM_HARTS],
+  output logic        dc_e_rdy [NUM_HARTS]
 );
+  line_req_t dr_req;
+  line_rsp_t dr_rsp;
+  if (COH) begin : g_coh
+    // coherent L2 (kz_l2c); each I$ reads with Get through a small adapter
+    coh_a_t ica [NUM_HARTS]; logic ica_rdy [NUM_HARTS];
+    coh_d_t icd [NUM_HARTS]; logic icd_rdy [NUM_HARTS];
+    for (genvar h = 0; h < NUM_HARTS; h++) begin : g_ic
+      assign ica[h] = '{valid: ic_req[h].valid, op: A_GET, line: ic_req[h].addr[55:6], source: ic_req[h].id};
+      assign ic_rsp[h] = '{gnt: ica_rdy[h], rvalid: icd[h].valid, rid: icd[h].source, rdata: icd[h].data};
+      assign icd_rdy[h] = 1'b1;
+      assign dc_rsp[h] = '0;
+    end
+    kz_l2c #(.N(NUM_HARTS), .SETS(L2_SETS), .WAYS(L2_WAYS)) u_l2c (
+      .clk, .rst_n,
+      .dc_a, .dc_a_rdy, .dc_b, .dc_b_rdy, .dc_c, .dc_c_rdy, .dc_d, .dc_d_rdy, .dc_e, .dc_e_rdy,
+      .ic_a(ica), .ic_a_rdy(ica_rdy), .ic_d(icd), .ic_d_rdy(icd_rdy),
+      .dn_req(dr_req), .dn_rsp(dr_rsp)
+    );
+  end else begin : g_line
+    for (genvar h = 0; h < NUM_HARTS; h++) begin : g_tie
+      assign dc_a_rdy[h] = 1'b0; assign dc_b[h] = '0; assign dc_c_rdy[h] = 1'b0;
+      assign dc_d[h] = '0; assign dc_e_rdy[h] = 1'b0;
+    end
   // ---------------------------------------------------------------- L1 arbiter
   // sources: 2h = I$ of hart h, 2h + 1 = D$ of hart h; rr is the source
   // favoured next (the one after the last granted)
@@ -73,8 +107,8 @@ module kz_memsys
   end
 
   // ---------------------------------------------------------------- L2 / bypass
-  line_req_t l2_up_req, l2_dn_req, dr_req;
-  line_rsp_t l2_up_rsp, l2_dn_rsp, dr_rsp;
+  line_req_t l2_up_req, l2_dn_req;
+  line_rsp_t l2_up_rsp, l2_dn_rsp;
 
   logic l2_off;                        // bypassed at run time or not built (HAS_L2 = 0)
   assign l2_off = cfg.l2_off || !HAS_L2;
@@ -96,6 +130,8 @@ module kz_memsys
   end else begin : g_no_l2
     assign l2_up_rsp = '0; assign l2_dn_req = '0;
   end
+
+  end   // g_line
 
   kz_dram u_dram (
     .clk, .rst_n, .lat(mem_lat), .ii(mem_ii),

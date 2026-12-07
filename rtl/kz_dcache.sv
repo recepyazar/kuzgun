@@ -42,6 +42,16 @@
 // Way cache: 2 entries of (line, way) learnt from hits; a store to such a
 // line writes directly.  Any install into the set drops the entries of that
 // set, so a stale way is never used.
+//
+// Coherence (COH, multicore; plans/tr/multicore.md "M3.3"): MESI lines
+// (valid + perm_t (E/M) + dirty (M)) on the A..E channels.  Loads hit in
+// S/E/M; stores write only lines with T, which the way cache guarantees (it
+// learns only T lines and forgets a line a probe takes away).  A store to an
+// S line opens a BtoT MSHR (the line stays in the array).  Evictions send
+// Release / ReleaseData, held until the ReleaseAck.  Probes are answered by
+// a probe unit (MSHR / WBB match, else a tag2 check and, for a dirty line, a
+// whole-line read); stores and installs wait while a probe is processed.
+// The GrantAck is sent when the line is installed.
 // ============================================================================
 module kz_dcache
   import kz_pkg::*;
@@ -100,9 +110,20 @@ module kz_dcache
   // flush (fence.i)
   input  logic         flush_req,
   output logic         flush_done,
-  // memory
+  // memory (single hart: line requests)
   output line_req_t    mem_req,
-  input  line_rsp_t    mem_rsp
+  input  line_rsp_t    mem_rsp,
+  // coherence channels (COH = NUM_HARTS > 1: used instead of mem_req / mem_rsp)
+  output coh_a_t       coh_a,
+  input  logic         coh_a_rdy,
+  input  coh_b_t       coh_b,
+  output logic         coh_b_rdy,
+  output coh_c_t       coh_c,
+  input  logic         coh_c_rdy,
+  input  coh_d_t       coh_d,
+  output logic         coh_d_rdy,
+  output coh_e_t       coh_e,
+  input  logic         coh_e_rdy
 );
 `ifdef KZ_TRACE
   import "DPI-C" function void kz_stat(input int id, input int n);
@@ -121,6 +142,7 @@ module kz_dcache
   logic            valid [SETS][WAYS];
   logic            dirty [SETS][WAYS];
   logic            pfb   [SETS][WAYS];     // brought in by a prefetch, not yet used
+  logic            perm_t[SETS][WAYS];     // COH: T permission (E or M)
   logic [WAYS-2:0] plru  [SETS];
 
   function automatic logic [WW-1:0] plru_victim(input logic [WAYS-2:0] t);
@@ -188,11 +210,21 @@ module kz_dcache
   line_t        m_line [NM];
   logic         m_pf   [NM];
   logic [511:0] m_data [NM];
+  // COH: acquire type, granted permission, upgrade bookkeeping
+  a_op_e         m_op    [NM];
+  logic          m_tot   [NM];             // granted T
+  logic          m_nodat [NM];             // Grant without data (upgrade in place)
+  logic          m_lost  [NM];             // BtoT whose S copy a probe took
+  logic [WW-1:0] m_way   [NM];             // BtoT: way of the S copy
+  logic [SINK_W-1:0] m_sink [NM];
 
   line_t        b_line [NWB];
   logic [511:0] b_data [NWB];
+  logic          b_rd  [NWB];              // COH: ReleaseData (else Release, no data)
+  shrink_e       b_par [NWB];
   logic [BW-1:0] b_head, b_tail;
-  logic [BW:0]  b_cnt;
+  logic [BW:0]  b_cnt;                     // occupied (COH: until the ReleaseAck)
+  logic [BW:0]  b_un;                      // not yet sent (== b_cnt without COH)
 
   logic          m_free_v;
   logic [MW-1:0] m_free_i;
@@ -208,9 +240,25 @@ module kz_dcache
     return h;
   endfunction
 
-  assign fill_v    = mem_rsp.rvalid;
-  assign fill_id   = mem_rsp.rid[MW-1:0];
-  assign fill_data = mem_rsp.rdata;
+  // fill bus: the memory response, or (COH) a GrantData
+  assign fill_v    = COH ? (coh_d.valid && coh_d.op == D_GRANTD) : mem_rsp.rvalid;
+  assign fill_id   = COH ? coh_d.source[MW-1:0] : mem_rsp.rid[MW-1:0];
+  assign fill_data = COH ? coh_d.data : mem_rsp.rdata;
+  assign coh_d_rdy = 1'b1;
+
+  // COH: a line with a Release not yet acknowledged (sent or waiting in the
+  // WBB) gets no MSHR until the ReleaseAck
+  function automatic logic wbb_has(input line_t l);
+    logic h;
+    h = 1'b0;
+    if (COH)
+      for (int k = 0; k < NWB; k++) begin
+        logic [BW:0] age;
+        age = (BW+1)'(BW'(k) - BW'(b_tail - b_cnt));   // 0 = oldest occupied entry
+        if (age < b_cnt && b_line[k] == l) h = 1'b1;
+      end
+    return h;
+  endfunction
 
   // data of a line held in an MSHR buffer or arriving on the fill bus now
   function automatic logic buf_look(input line_t l, input logic [2:0] dw, output logic [63:0] d,
@@ -240,14 +288,25 @@ module kz_dcache
   assign fl_way = fl_idx[WW-1:0];
   logic quiet;
   always_comb begin
-    quiet = (b_cnt == 0);
+    quiet = (b_un == 0);
     for (int i = 0; i < NM; i++) if (m_st[i] != M_FREE) quiet = 1'b0;
   end
   logic no_alloc;
   assign no_alloc = flush_req || (f_st != F_IDLE);
 
+  // ---------------------------------------------------------------- COH probe unit
+  typedef enum logic [2:0] { P_IDLE, P_TAG, P_TAGW, P_DAT, P_DATW } ps_e;
+  ps_e            pb_st;
+  line_t          pb_line;
+  logic           pb_ton;
+  logic [WW-1:0]  pb_way;
+  coh_c_t         pc_q;                  // ProbeAck(Data) waiting for the C channel
+  logic           pb_busy;
+  assign pb_busy = COH && (pb_st != P_IDLE || pc_q.valid);
+  assign coh_b_rdy = COH && pb_st == P_IDLE && !pc_q.valid;
+
   // ---------------------------------------------------------------- operation in the response stage
-  typedef enum logic [2:0] { R_NONE, R_LDR, R_LDM, R_PTW, R_ST, R_PF, R_VICT, R_FL } rop_e;
+  typedef enum logic [3:0] { R_NONE, R_LDR, R_LDM, R_PTW, R_ST, R_PF, R_VICT, R_FL, R_PRB } rop_e;
   rop_e          r_op;
   logic [IW-1:0] r_set;
   logic [2:0]    r_dw;
@@ -275,6 +334,15 @@ module kz_dcache
     return h;
   endfunction
 
+  // COH: way w of set s holds an S copy with a BtoT upgrade in flight
+  function automatic logic up_busy(input logic [IW-1:0] st, input logic [WW-1:0] w);
+    logic b;
+    b = 1'b0;
+    for (int i = 0; i < NM; i++)
+      if (m_st[i] != M_FREE && m_op[i] == A_BTOT && !m_lost[i] && set_of(m_line[i]) == st && m_way[i] == w) b = 1'b1;
+    return b;
+  endfunction
+
   // ---------------------------------------------------------------- install candidate
   logic          in_v;
   logic [MW-1:0] in_m;
@@ -284,12 +352,35 @@ module kz_dcache
   always_comb begin
     logic f;
     in_v = 1'b0; in_m = '0;
-    for (int i = NM - 1; i >= 0; i--) if (m_st[i] == M_FILLED) begin in_v = 1'b1; in_m = MW'(i); end
+    for (int i = NM - 1; i >= 0; i--) if (m_st[i] == M_FILLED && !(COH && m_nodat[i])) begin in_v = 1'b1; in_m = MW'(i); end
     in_set = set_of(m_line[in_m]);
     f = 1'b0; in_way = plru_victim(plru[in_set]);
     for (int w = 0; w < WAYS; w++) if (!f && !valid[in_set][w]) begin f = 1'b1; in_way = WW'(w); end
-    in_dirty = valid[in_set][in_way] && dirty[in_set][in_way];
+    // COH: never evict an S copy waiting for its BtoT upgrade (a Grant
+    // without data would land in a reused way)
+    if (COH && !f && up_busy(in_set, in_way)) begin
+      logic g;
+      g = 1'b0;
+      for (int w = 0; w < WAYS; w++) if (!g && !up_busy(in_set, WW'(w))) begin g = 1'b1; in_way = WW'(w); end
+      if (!g) in_v = 1'b0;                          // all ways wait for upgrades: later
+    end
+    // (COH: every valid victim is read first, also a clean one: its tag goes
+    // into the Release)
+    in_dirty = valid[in_set][in_way] && (dirty[in_set][in_way] || COH);
   end
+  // COH: an upgrade granted without data (BtoT, copy still valid)
+  logic          up_v;
+  logic [MW-1:0] up_m;
+  always_comb begin
+    up_v = 1'b0; up_m = '0;
+    if (COH) for (int i = NM - 1; i >= 0; i--) if (m_st[i] == M_FILLED && m_nodat[i]) begin up_v = 1'b1; up_m = MW'(i); end
+  end
+  // COH: the GrantAck register (sent when the granted line is installed)
+  coh_e_t        e_q;
+  logic          e_free;
+  assign e_free = !COH || !e_q.valid || coh_e_rdy;
+  assign coh_e = e_q;
+
 
   // ---------------------------------------------------------------- PTW request register
   logic        pt_busy;        // accepted; answered with ptw_rvalid
@@ -309,15 +400,18 @@ module kz_dcache
 
   // flush scan: next dirty line
   logic fl_dirty;
-  assign fl_dirty = valid[fl_set][fl_way] && dirty[fl_set][fl_way];
+  // (COH: no D$ writeback needed for fence.i: an I$ Get probes the owner)
+  assign fl_dirty = !COH && valid[fl_set][fl_way] && dirty[fl_set][fl_way];
 
   // ---------------------------------------------------------------- arbiter
-  typedef enum logic [3:0] { O_NONE, O_IN2, O_IN, O_INRD, O_FL, O_PTW, O_LDM, O_LDR, O_STW, O_STT, O_PF } op_e;
+  typedef enum logic [3:0] { O_NONE, O_IN2, O_IN, O_INRD, O_FL, O_PTW, O_LDM, O_LDR, O_STW, O_STT, O_PF, O_PRB } op_e;
   op_e op;
   logic st_blocked;
-  assign st_blocked = (f_st != F_IDLE) || flush_req;
+  assign st_blocked = (f_st != F_IDLE) || flush_req || pb_busy;
   logic wbb_room;        // room for one more writeback, counting the one in flight
   assign wbb_room = (b_cnt + ((r_op == R_FL || r_op == R_VICT) ? 1 : 0)) < NWB;
+  logic in_ok;           // COH: no probe in progress, GrantAck slot free
+  assign in_ok = !pb_busy && e_free;
   logic          st_can_w, st_can_t;   // store write / tag check possible
   logic          st_lost;              // stores are urgent: they go before R-stage load reads
   logic [3:0]    st_wait;              // cycles the current store has waited
@@ -334,8 +428,9 @@ module kz_dcache
   always_comb begin
     op = O_NONE;
     if (r_op == R_VICT)                                         op = O_IN2;
-    else if (in_v && !in_dirty)                                 op = O_IN;
-    else if (in_v && in_dirty && wbb_room)                      op = O_INRD;
+    else if (COH && pb_st == P_DAT)                             op = O_PRB;   // probe: dirty line read
+    else if (in_v && !in_dirty && in_ok)                        op = O_IN;
+    else if (in_v && in_dirty && wbb_room && in_ok)             op = O_INRD;
     else if (f_st == F_SCAN && !fl_idx[IW+WW] && fl_dirty && wbb_room) op = O_FL;
     else if (pt_busy && pt_need)                                op = O_PTW;
     else if (rq_m_v)                                            op = O_LDM;
@@ -344,16 +439,17 @@ module kz_dcache
     else if (st_can_w)                                          op = O_STW;
   end
   // tag2 operation (any cycle without an install, which writes both copies)
-  typedef enum logic [1:0] { T2_NONE, T2_ST, T2_PF } t2op_e;
+  typedef enum logic [1:0] { T2_NONE, T2_ST, T2_PF, T2_PRB } t2op_e;
   t2op_e op2;
   always_comb begin
     op2 = T2_NONE;
     if (!(op == O_IN || op == O_IN2)) begin
-      if (st_can_t)     op2 = T2_ST;
-      else if (pf_can)  op2 = T2_PF;
+      if (COH && pb_st == P_TAG) op2 = T2_PRB;     // probe tag check first
+      else if (st_can_t)         op2 = T2_ST;
+      else if (pf_can)           op2 = T2_PF;
     end
     t2_en  = (op2 != T2_NONE);
-    t2_set = (op2 == T2_ST) ? set_of(st_l) : set_of(pf_line);
+    t2_set = (op2 == T2_PRB) ? set_of(pb_line) : (op2 == T2_ST) ? set_of(st_l) : set_of(pf_line);
   end
   assign rq_m_gnt = (op == O_LDM);
   assign rq_r_gnt = (op == O_LDR);
@@ -404,8 +500,8 @@ module kz_dcache
           bk_wm[b] = (WAYS*8)'(8'hFF) << (w * 8);
         end
       end
-      O_INRD, O_FL: begin
-        a_en = 1'b1; a_set = (op == O_FL) ? fl_set : in_set;
+      O_INRD, O_FL, O_PRB: begin
+        a_en = 1'b1; a_set = (op == O_FL) ? fl_set : (op == O_PRB) ? set_of(pb_line) : in_set;
         for (int b = 0; b < NBK; b++) begin bk_en[b] = 1'b1; bk_set[b] = a_set; end
       end
       O_PTW, O_LDM, O_LDR: begin
@@ -439,7 +535,7 @@ module kz_dcache
     lr_buf = buf_look(l, rsp_pa[5:3], lr_bdata, lr_mh, lr_mi) && rsp_v && rsp_pa_ok;
     rsp_hit  = lr_hit_arr || lr_buf;
     rsp_data = lr_hit_arr ? d_q[lr_way][rsp_pa[5:3]*64 +: 64] : lr_bdata;
-    lr_alloc = rsp_v && rsp_pa_ok && !rsp_hit && !lr_mh && m_free_v && !no_alloc;
+    lr_alloc = rsp_v && rsp_pa_ok && !rsp_hit && !lr_mh && m_free_v && !no_alloc && !wbb_has(l);
     rsp_mshr_v = rsp_v && rsp_pa_ok && !rsp_hit && (lr_mh || lr_alloc);
     rsp_mshr   = lr_mh ? lr_mi : m_free_i;
     rsp_new    = lr_alloc;
@@ -463,18 +559,25 @@ module kz_dcache
   always_comb begin
     pr_hit = (r_op == R_PTW) && tag_hit(pt_addr[55:6], pr_way);
     pr_buf = pt_busy && buf_look(pt_addr[55:6], pt_addr[5:3], pr_bdata, pr_mh, pr_mi);
-    pr_alloc = (r_op == R_PTW) && !pr_hit && !pr_buf && !pr_mh && m_free_v && !no_alloc && !lr_alloc;
+    pr_alloc = (r_op == R_PTW) && !pr_hit && !pr_buf && !pr_mh && m_free_v && !no_alloc && !lr_alloc &&
+               !wbb_has(pt_addr[55:6]);
   end
 
   // store tag check response
-  logic          sr_hit;
+  // (COH: a hit without T is an S copy: the store needs a BtoT upgrade)
+  logic          sr_hit, sr_hit_s;
   logic [WW-1:0] sr_way;
-  logic          sr_mh, st_alloc;
+  logic          sr_mh, st_alloc, st_up;
   logic [MW-1:0] sr_mi;
   always_comb begin
-    sr_hit = (r2_op == R_ST) && tag2_hit(r2_line, sr_way);
+    logic h;
+    h = (r2_op == R_ST) && tag2_hit(r2_line, sr_way);
+    sr_hit   = h && (!COH || perm_t[r2_set][sr_way]);
+    sr_hit_s = h && COH && !perm_t[r2_set][sr_way];
     sr_mh  = mshr_match(r2_line, sr_mi);
-    st_alloc = (r2_op == R_ST) && !sr_hit && !sr_mh && m_free_v && !no_alloc && !lr_alloc && !pr_alloc;
+    st_alloc = (r2_op == R_ST) && !sr_hit && !sr_hit_s && !sr_mh && m_free_v && !no_alloc && !lr_alloc && !pr_alloc &&
+               !wbb_has(r2_line);
+    st_up    = sr_hit_s && !sr_mh && m_free_v && !no_alloc && !lr_alloc && !pr_alloc;
   end
 
   // prefetch response (keep two MSHRs for demand misses)
@@ -485,7 +588,7 @@ module kz_dcache
     fr_hit = (r2_op == R_PF) && tag2_hit(r2_line, fr_way);
     fr_mh  = mshr_match(r2_line, fr_mi);
     pf_alloc = (r2_op == R_PF) && pf_req && pf_line == r2_line && !fr_hit && !fr_mh && (m_nfree > 2) &&
-               !lr_alloc && !pr_alloc && !st_alloc && !no_alloc;
+               !lr_alloc && !pr_alloc && !st_alloc && !st_up && !no_alloc && !wbb_has(r2_line);
   end
   // (a prefetch of a line that already has an MSHR is dropped without an array read)
   assign pf_gnt = pf_req && (((r2_op == R_PF) && pf_line == r2_line && (fr_hit || fr_mh || pf_alloc)) ||
@@ -502,7 +605,8 @@ module kz_dcache
   always_comb begin
     mem_req = '0;
     mem_is_wb = 1'b0; mem_is_rd = 1'b0;
-    if (b_cnt != 0) begin
+    if (COH) ;                                      // channels below instead
+    else if (b_un != 0) begin
       mem_is_wb = 1'b1;
       mem_req.valid = 1'b1; mem_req.we = 1'b1;
       mem_req.addr  = {b_line[b_head], 6'd0};
@@ -515,17 +619,39 @@ module kz_dcache
     end
   end
 
-  assign flush_done = (f_st == F_SCAN) && fl_idx[IW+WW] && r_op != R_FL && b_cnt == 0;
+  // COH channels: A from an MSHR waiting to request; C: the WBB head
+  // (Release) before a probe answer, so a Release always precedes a
+  // ProbeAck for its line
+  logic c_is_wb, c_is_pa;
+  always_comb begin
+    coh_a = '0; coh_c = '0; c_is_wb = 1'b0; c_is_pa = 1'b0;
+    if (COH) begin
+      if (rq_v) coh_a = '{valid: 1'b1, op: m_op[rq_i], line: m_line[rq_i], source: MID_DC | MID_W'(rq_i)};
+      if (b_un != 0) begin
+        c_is_wb = 1'b1;
+        coh_c = '{valid: 1'b1, op: b_rd[b_head] ? C_RELD : C_REL, param: b_par[b_head], line: b_line[b_head],
+                  source: MID_W'(6'h20) | MID_W'(b_head), data: b_data[b_head]};
+      end else if (pc_q.valid) begin
+        c_is_pa = 1'b1; coh_c = pc_q;
+      end
+    end
+  end
+
+  assign flush_done = (f_st == F_SCAN) && fl_idx[IW+WW] && r_op != R_FL && b_un == 0;
 
   // ---------------------------------------------------------------- sequential
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       for (int s = 0; s < SETS; s++) begin
         plru[s] <= '0;
-        for (int w = 0; w < WAYS; w++) begin valid[s][w] <= 1'b0; dirty[s][w] <= 1'b0; pfb[s][w] <= 1'b0; end
+        for (int w = 0; w < WAYS; w++) begin valid[s][w] <= 1'b0; dirty[s][w] <= 1'b0; pfb[s][w] <= 1'b0; perm_t[s][w] <= 1'b0; end
       end
-      for (int i = 0; i < NM; i++) begin m_st[i] <= M_FREE; m_line[i] <= '0; m_pf[i] <= 1'b0; end
-      b_head <= '0; b_tail <= '0; b_cnt <= '0;
+      for (int i = 0; i < NM; i++) begin
+        m_st[i] <= M_FREE; m_line[i] <= '0; m_pf[i] <= 1'b0;
+        m_op[i] <= A_NTOB; m_tot[i] <= 1'b0; m_nodat[i] <= 1'b0; m_lost[i] <= 1'b0; m_way[i] <= '0; m_sink[i] <= '0;
+      end
+      b_head <= '0; b_tail <= '0; b_cnt <= '0; b_un <= '0;
+      pb_st <= P_IDLE; pb_line <= '0; pb_ton <= 1'b0; pb_way <= '0; pc_q <= '0; e_q <= '0;
       f_st <= F_IDLE; fl_idx <= '0;
       r_op <= R_NONE; r_set <= '0; r_dw <= '0; r_line <= '0; r_m <= '0; r_way <= '0; r_bump <= 1'b0;
       r2_op <= R_NONE; r2_set <= '0; r2_line <= '0;
@@ -533,11 +659,11 @@ module kz_dcache
       for (int k = 0; k < 2; k++) begin wc_v[k] <= 1'b0; wc_l[k] <= '0; wc_w[k] <= '0; end
       wc_rr <= 1'b0; st_lost <= 1'b0; st_wait <= '0;
     end else begin
-      logic [BW:0]   bc;
+      logic [BW:0]   bc, bu;
       logic [BW-1:0] bt;
       logic          inst;          // an install writes set inst_set this cycle
       logic [IW-1:0] inst_set;
-      bc = b_cnt; bt = b_tail;
+      bc = b_cnt; bu = b_un; bt = b_tail;
       inst = (op == O_IN) || (op == O_IN2);
       inst_set = (op == O_IN2) ? r_set : in_set;
 
@@ -553,6 +679,7 @@ module kz_dcache
       unique case (op)
         O_INRD: begin r_op <= R_VICT; r_set <= in_set; r_m <= in_m; r_way <= in_way; end
         O_FL:   begin r_op <= R_FL; r_set <= fl_set; r_way <= fl_way; end
+        O_PRB:  begin r_op <= R_PRB; r_set <= set_of(pb_line); r_way <= pb_way; end
         O_PTW:  begin r_op <= R_PTW; r_set <= pt_addr[6 +: IW]; r_dw <= pt_addr[5:3]; end
         O_LDM:  begin r_op <= R_LDM; r_set <= rq_m_idx[6 +: IW]; r_dw <= rq_m_idx[5:3]; end
         O_LDR:  begin r_op <= R_LDR; r_set <= rq_r_idx[6 +: IW]; r_dw <= rq_r_idx[5:3]; end
@@ -561,6 +688,7 @@ module kz_dcache
       unique case (op2)
         T2_ST:   begin r2_op <= R_ST; r2_set <= set_of(st_l); r2_line <= st_l; end
         T2_PF:   begin r2_op <= R_PF; r2_set <= set_of(pf_line); r2_line <= pf_line; end
+        T2_PRB:  begin r2_op <= R_PRB; r2_set <= set_of(pb_line); r2_line <= pb_line; end
         default: r2_op <= R_NONE;
       endcase
 
@@ -577,17 +705,32 @@ module kz_dcache
         pfb[s][w]   <= m_pf[m];
         plru[s]     <= plru_touch(plru[s], w);
         m_st[m]     <= M_FREE;
+        if (COH) begin
+          perm_t[s][w] <= m_tot[m];
+          e_q <= '{valid: 1'b1, sink: m_sink[m]};          // GrantAck
+        end
       end
+      // COH: upgrade granted without data: the S copy becomes T in place
+      if (COH && up_v && !(op == O_IN || op == O_IN2) && in_ok) begin
+        perm_t[set_of(m_line[up_m])][m_way[up_m]] <= 1'b1;
+        e_q <= '{valid: 1'b1, sink: m_sink[up_m]};
+        m_st[up_m] <= M_FREE;
+      end
+      if (COH && e_q.valid && coh_e_rdy && !(op == O_IN || op == O_IN2) && !(up_v && in_ok)) e_q.valid <= 1'b0;
       if (r_op == R_VICT) begin      // victim data is on the SRAM outputs now
         b_line[bt] <= {t_q[r_way*TAGW +: TAGW], r_set};
         b_data[bt] <= d_q[r_way];
-        bt = bt + 1'b1; bc = bc + 1'b1;
+        // (COH: a clean victim sends a Release without data)
+        b_rd[bt]   <= !COH || dirty[r_set][r_way];
+        b_par[bt]  <= (!COH || perm_t[r_set][r_way]) ? SH_TTON : SH_BTON;
+        bt = bt + 1'b1; bc = bc + 1'b1; bu = bu + 1'b1;
       end
       // ---- fence.i flush
       if (r_op == R_FL) begin
         b_line[bt] <= {t_q[r_way*TAGW +: TAGW], r_set};
         b_data[bt] <= d_q[r_way];
-        bt = bt + 1'b1; bc = bc + 1'b1;
+        b_rd[bt]   <= 1'b1; b_par[bt] <= SH_TTON;
+        bt = bt + 1'b1; bc = bc + 1'b1; bu = bu + 1'b1;
         dirty[r_set][r_way] <= 1'b0;
       end
       unique case (f_st)
@@ -612,7 +755,7 @@ module kz_dcache
         line_t         ll;
         logic [WW-1:0] lw;
         lv = 1'b0; ll = '0; lw = '0;
-        if (lr_hit_arr) begin lv = 1'b1; ll = rsp_pa[55:6]; lw = lr_way; end
+        if (lr_hit_arr && (!COH || perm_t[r_set][lr_way])) begin lv = 1'b1; ll = rsp_pa[55:6]; lw = lr_way; end
         else if (sr_hit) begin lv = 1'b1; ll = r2_line; lw = sr_way; end
         if (lv && !(inst && set_of(ll) == inst_set)) begin
           logic dup;
@@ -649,24 +792,96 @@ module kz_dcache
       end
 
       // ---- memory port
-      if (mem_rsp.gnt) begin
-        if (mem_is_wb) begin b_head <= b_head + 1'b1; bc = bc - 1'b1; end
+      if (!COH && mem_rsp.gnt) begin
+        if (mem_is_wb) begin b_head <= b_head + 1'b1; bc = bc - 1'b1; bu = bu - 1'b1; end
         if (mem_is_rd) m_st[rq_i] <= M_WAIT;
       end
       if (fill_v) begin
         m_data[fill_id] <= fill_data;
         m_st[fill_id]   <= M_FILLED;
       end
+      if (COH) begin
+        if (coh_a.valid && coh_a_rdy) m_st[rq_i] <= M_WAIT;
+        if (c_is_wb && coh_c_rdy) begin b_head <= b_head + 1'b1; bu = bu - 1'b1; end
+        if (coh_d.valid) begin
+          logic [MW-1:0] di;
+          di = coh_d.source[MW-1:0];
+          unique case (coh_d.op)
+            D_GRANTD: begin m_tot[di] <= coh_d.to_t; m_sink[di] <= coh_d.sink; m_nodat[di] <= 1'b0; end
+            D_GRANT:  begin m_st[di] <= M_FILLED; m_tot[di] <= 1'b1; m_sink[di] <= coh_d.sink; m_nodat[di] <= 1'b1; end
+            D_RELACK: bc = bc - 1'b1;
+            default: ;
+          endcase
+        end
+      end
 
       // ---- MSHR allocation (at most one per cycle)
-      if (lr_alloc || pr_alloc || st_alloc || pf_alloc) begin
+      if (lr_alloc || pr_alloc || st_alloc || pf_alloc || st_up) begin
         m_st[m_free_i]   <= M_REQ;
         m_line[m_free_i] <= lr_alloc ? rsp_pa[55:6] : (pr_alloc ? pt_addr[55:6] : r2_line);
         m_pf[m_free_i]   <= pf_alloc;
+        m_op[m_free_i]   <= st_up ? A_BTOT : st_alloc ? A_NTOT : A_NTOB;
+        m_way[m_free_i]  <= sr_way;
+        m_lost[m_free_i] <= 1'b0;
       end
       // a demand access to a line being prefetched makes it a demand line
       if (rsp_v && rsp_pa_ok && lr_mh && m_pf[lr_mi]) m_pf[lr_mi] <= 1'b0;
-      b_tail <= bt; b_cnt <= bc;
+      // ---- COH probe unit
+      if (COH) begin
+        logic          pdone;              // the answer is decided this cycle
+        logic          phit, pdirty, pperm;
+        logic [WW-1:0] pw;
+        coh_c_t        pa;
+        pdone = 1'b0; phit = 1'b0; pdirty = 1'b0; pperm = 1'b0; pw = pb_way;
+        pa = '{valid: 1'b1, op: C_PACK, param: SH_NTON, line: pb_line, source: MID_DC, data: '0};
+        if (pc_q.valid && c_is_pa && coh_c_rdy) pc_q.valid <= 1'b0;
+        unique case (pb_st)
+          P_IDLE: if (coh_b.valid && coh_b_rdy) begin
+            logic [MW-1:0] mi;
+            logic          mh;
+            pb_line <= coh_b.line; pb_ton <= coh_b.to_n;
+            mh = mshr_match(coh_b.line, mi);
+            if ((mh && !(m_op[mi] == A_BTOT && !m_lost[mi])) || wbb_has(coh_b.line)) begin
+              // not in the array (being fetched, or released): no copy
+              pc_q <= '{valid: 1'b1, op: C_PACK, param: SH_NTON, line: coh_b.line, source: MID_DC, data: '0};
+            end else pb_st <= P_TAG;
+          end
+          P_TAG:  if (op2 == T2_PRB) pb_st <= P_TAGW;
+          P_TAGW: begin                      // tag2 output for pb_line
+            phit = tag2_hit(pb_line, pw);
+            if (phit && dirty[r2_set][pw]) begin pb_way <= pw; pb_st <= P_DAT; end
+            else begin
+              pdone = 1'b1;
+              if (phit) begin
+                pperm = perm_t[r2_set][pw];
+                pa.param = pperm ? (pb_ton ? SH_TTON : SH_TTOB) : (pb_ton ? SH_BTON : SH_BTOB);
+              end
+            end
+          end
+          P_DAT:  if (op == O_PRB) pb_st <= P_DATW;
+          P_DATW: begin                      // the dirty line is on the data outputs
+            phit = 1'b1; pdirty = 1'b1; pdone = 1'b1;
+            pa.op = C_PACKD; pa.data = d_q[pb_way];
+            pa.param = pb_ton ? SH_TTON : SH_TTOB;
+          end
+          default: pb_st <= P_IDLE;
+        endcase
+        if (pdone) begin
+          logic [MW-1:0] mi;
+          pc_q <= pa;
+          pb_st <= P_IDLE;
+          if (phit) begin
+            logic [IW-1:0] ps;
+            ps = set_of(pb_line);
+            perm_t[ps][pw] <= 1'b0;
+            dirty[ps][pw]  <= 1'b0;
+            if (pb_ton) begin valid[ps][pw] <= 1'b0; pfb[ps][pw] <= 1'b0; end
+          end
+          for (int k = 0; k < 2; k++) if (wc_l[k] == pb_line) wc_v[k] <= 1'b0;
+          if (pb_ton && mshr_match(pb_line, mi) && m_op[mi] == A_BTOT) m_lost[mi] <= 1'b1;
+        end
+      end
+      b_tail <= bt; b_cnt <= bc; b_un <= bu;
     end
   end
 
