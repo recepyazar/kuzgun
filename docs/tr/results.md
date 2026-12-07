@@ -13,9 +13,12 @@ Tüm sayılar simülasyonda (Verilator) ölçülmüştür; buradaki hiçbir değ
 | Tüm opsiyonel özellikler kapalıyken ISA testleri (`+no-l2 +no-nb +no-pf +no-inb +no-ldwake +bp-1rd`) | aynı sonuç (önceki 302 testlik sette ölçüldü) |
 | OpenSBI 1.5.1 + Linux 6.6 (`CONFIG_RISCV_ISA_ZBB=y`) | kullanıcı alanındaki `/init`'e kadar boot ediyor, SBI SRST ile kapanıyor; `/proc/cpuinfo` `zba_zbb_zbs` gösteriyor ve çekirdeğin Zbb string rutinleri çekirdek (core) üzerinde çalışıyor |
 
-`ma_data` (p/v), hizasız (misaligned) erişimlerde, hizasız erişim desteği
-olmayan Spike ile tam olarak aynı şekilde trap üretir (ikisi de başarısızlık
-bildirir; `cosim_all.sh` bunu `spike-fail` olarak sayar).
+`ma_data` (p/v) uygulanamaz (N/A): Kuzgun hizasız (misaligned) load ve
+store'larda trap üretir; spesifikasyon buna izin verir (Linux için OpenSBI
+bunları emüle eder) ve Spike da aynı şekilde trap üretir. Test ise donanım
+desteği varsayar. Uygulanamayan testler gerekçeleriyle
+`scripts/na_tests.txt`'de listelenir; `lockstep_all.sh` bunları TESTFAIL
+yerine N/A olarak raporlar.
 `rv64mi-p-breakpoint` derlenmiyor (debug trigger'ları).
 
 ## Doğrulama kampanyaları (2W)
@@ -28,7 +31,7 @@ mimari sonucu değiştirmez, dolayısıyla her fark bir hatadır (bug).
 | aynısı, arch-test ve X-rastgeleleştirilmiş derleme eklenerek (`make xrand`, reset'in kurmadığı durum her seed'de farklı) | 400 | 400 aynı |
 | `make xrand`, birkaç X seed'iyle CoreMark | | ITTAGE başlatma taramasının (init sweep) reset altında çalışmadığını buldu (düzeltildi): çevrim sayıları artık seed'den bağımsız |
 | `scripts/riscv_dv.py`: riscv-dv (pygen) rastgele programları, M modu | 200 | çevrimdışı diff'te 198 aynı (2'si: riscv-dv `misa`'ya yazıyor, Spike B'yi düşürüyor, Kuzgun'un `misa`'sı salt okunur); lock-step'te 200 temiz |
-| Lock-step ko-simülasyon (`+cosim`, `scripts/lockstep_all.sh`): ISA / arch-test / bench / riscv-dv | 754 | uyuşmazlık yok (3 ISA testi tasarım gereği ikisinde de başarısız: `pmpaddr`, `ma_data` p/v) |
+| Lock-step ko-simülasyon (`+cosim`, `scripts/lockstep_all.sh`): ISA / arch-test / bench / riscv-dv | 754 | uyuşmazlık yok (`pmpaddr` ikisinde de başarısız: henüz PMP yok; `ma_data` p/v N/A) |
 | Lock-step Linux boot (OpenSBI + Linux 6.6, `/init`'e ve kapanışa kadar), varsayılan bellek sistemi | 1 | 39.26 M komut, 15 726 trap (86 kesme), 6.43 M store, komut komut Spike ile aynı |
 | Rastgele bellek sistemleri altında lock-step Linux boot (`+mem-lat` / `+mem-ii` / jitter / stall'lar / `+no-l2` / `+bp-1rd`) | 4 | bellek güncellemesi ile commit'i arasında bir kesme geldiğinde iki kez uygulanan bir AMO buldu (düzeltildi); düzeltmeden sonra 4'ü de aynı (her birinde 88-104 kesme) |
 | `scripts/fuzz.sh` + `fuzz_gen.py`: rastgele programlar (M / S / U, Sv39, her 1-20 tick'te timer kesmesi, aynı adrese düşen (aliasing) load / store / AMO / LR-SC, FP, M, B, dallanmalar, döngüler, dolaylı atlamalar, CSR'ler, fence'ler, trap'ler) rastgele bellek sistemleri altında, lock-step | 2000 | ilk 1000: 970 aynı, 30'u üreteç hatasıydı (düzeltildi, bu seed'ler artık geçiyor); ikinci 1000: hepsi aynı (11.3 M komut, 318 k trap, 159 k kesme; 221 M / 99 M+VM / 325 S / 355 U programı) |

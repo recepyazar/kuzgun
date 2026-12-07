@@ -13,9 +13,11 @@ All numbers are measured in simulation (Verilator); nothing here comes from sili
 | ISA tests with every optional feature switched off (`+no-l2 +no-nb +no-pf +no-inb +no-ldwake +bp-1rd`) | same result (measured on the earlier 302-test set) |
 | OpenSBI 1.5.1 + Linux 6.6 (`CONFIG_RISCV_ISA_ZBB=y`) | boots to user space `/init`, powers off via SBI SRST; `/proc/cpuinfo` shows `zba_zbb_zbs` and the kernel's Zbb string routines run on the core |
 
-`ma_data` (p/v) traps on misaligned accesses exactly like Spike does
-without misaligned support (both report a failure; counted as `spike-fail`
-by `cosim_all.sh`).  `rv64mi-p-breakpoint` is not built (debug triggers).
+`ma_data` (p/v) is not applicable (N/A): Kuzgun traps misaligned loads and
+stores, which the spec allows (OpenSBI emulates them for Linux), and Spike
+traps the same way; the test assumes hardware support. Tests that do not
+apply are listed with the reason in `scripts/na_tests.txt`, and
+`lockstep_all.sh` reports them as N/A instead of TESTFAIL.  `rv64mi-p-breakpoint` is not built (debug triggers).
 
 ## Verification campaigns (2W)
 Everything is checked commit-for-commit against Spike; timing knobs do not
@@ -27,7 +29,7 @@ change the architectural result, so any difference is a bug.
 | same with arch-test added and the X-randomised build (`make xrand`, state not set by reset differs per seed) | 400 | 400 identical |
 | `make xrand`, CoreMark with several X seeds | | found the ITTAGE init sweep not running under reset (fixed): cycle counts now independent of the seed |
 | `scripts/riscv_dv.py`: riscv-dv (pygen) random programs, M mode | 200 | 198 identical in the offline diff (2: riscv-dv writes `misa`, Spike drops B, Kuzgun's `misa` is read-only); 200 clean in lock-step |
-| Lock-step co-simulation (`+cosim`, `scripts/lockstep_all.sh`): ISA / arch-test / bench / riscv-dv | 754 | no mismatch (3 ISA tests fail by design on both: `pmpaddr`, `ma_data` p/v) |
+| Lock-step co-simulation (`+cosim`, `scripts/lockstep_all.sh`): ISA / arch-test / bench / riscv-dv | 754 | no mismatch (`pmpaddr` fails on both: no PMP yet; `ma_data` p/v N/A) |
 | Lock-step Linux boot (OpenSBI + Linux 6.6 to `/init` and power-off), default memory system | 1 | 39.26 M instructions, 15 726 traps (86 interrupts), 6.43 M stores identical to Spike, instruction by instruction |
 | Lock-step Linux boot under random memory systems (`+mem-lat` / `+mem-ii` / jitter / stalls / `+no-l2` / `+bp-1rd`) | 4 | found an AMO applied twice when an interrupt arrived between its memory update and its commit (fixed); after the fix all 4 identical (88-104 interrupts each) |
 | `scripts/fuzz.sh` + `fuzz_gen.py`: random programs (M / S / U, Sv39, timer interrupts every 1-20 ticks, aliasing loads / stores / AMO / LR-SC, FP, M, B, branches, loops, indirect jumps, CSRs, fences, traps) under random memory systems, in lock-step | 2000 | first 1000: 970 identical, 30 were generator bugs (fixed, those seeds then pass); second 1000: all identical (11.3 M instructions, 318 k traps, 159 k interrupts; 221 M / 99 M+VM / 325 S / 355 U programs) |

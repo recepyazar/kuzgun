@@ -85,7 +85,8 @@ GitHub Actions aynı script'leri koşar (`scripts/ci/`); her iş yerelde de
 `scripts/ci/run.sh <iş>` ile çalışır.
 
 * **Her push / pull request** (`.github/workflows/ci.yml`, ~1 saat): 2W
-  modeli, lock-step ISA (yalnızca beklenen üç TESTFAIL'e izin verilir),
+  modeli, lock-step ISA (yalnızca beklenen `pmpaddr` TESTFAIL'ine izin verilir;
+  `ma_data` p/v N/A),
   directed testler, bench ve 30 fuzz seed'i.
 * **Her gece** (`.github/workflows/nightly.yml`, Türkiye saatiyle 00:00):
   her biri en fazla 6 saatlik ~30 iş; seed'ler tarihten türetilir, yani her
