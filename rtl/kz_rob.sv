@@ -26,10 +26,12 @@ module kz_rob
   logic          e_done  [ROB_SIZE];
   logic          e_exc   [ROB_SIZE];
   logic [5:0]    e_cause [ROB_SIZE];
-  logic [63:0]   e_tval  [ROB_SIZE];
+  // tval (exception) and target (control flow) share one field: an entry
+  // with an exception never needs its target, one without never its tval
+  // (decode-time exceptions are FU_NOP and get no completion)
+  logic [63:0]   e_info  [ROB_SIZE];
   logic          e_misp  [ROB_SIZE];
   logic          e_taken [ROB_SIZE];
-  logic [63:0]   e_tgt   [ROB_SIZE];
   logic [4:0]    e_ff    [ROB_SIZE];
   logic [ROB_W-1:0] hd_q, tl_q;
   logic [ROB_W:0]   cnt;
@@ -42,16 +44,16 @@ module kz_rob
     assign hd_valid[i] = (cnt > i);
     logic [ROB_W-1:0] x;
     assign x = ROB_W'(hd_q + i);
-    assign hd[i] = '{uop: e_uop[x], done: e_done[x], exc: e_exc[x], cause: e_cause[x], tval: e_tval[x],
-                     mispred: e_misp[x], taken: e_taken[x], target: e_tgt[x], fflags: e_ff[x]};
+    assign hd[i] = '{uop: e_uop[x], done: e_done[x], exc: e_exc[x], cause: e_cause[x], tval: e_info[x],
+                     mispred: e_misp[x], taken: e_taken[x], target: e_info[x], fflags: e_ff[x]};
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       hd_q <= '0; tl_q <= '0; cnt <= '0;
       for (int i = 0; i < ROB_SIZE; i++) begin
-        e_uop[i] <= '0; e_done[i] <= 1'b0; e_exc[i] <= 1'b0; e_cause[i] <= '0; e_tval[i] <= '0;
-        e_misp[i] <= 1'b0; e_taken[i] <= 1'b0; e_tgt[i] <= '0; e_ff[i] <= '0;
+        e_uop[i] <= '0; e_done[i] <= 1'b0; e_exc[i] <= 1'b0; e_cause[i] <= '0; e_info[i] <= '0;
+        e_misp[i] <= 1'b0; e_taken[i] <= 1'b0; e_ff[i] <= '0;
       end
     end else if (flush) begin
       hd_q <= '0; tl_q <= '0; cnt <= '0;
@@ -67,10 +69,9 @@ module kz_rob
           e_done[t]  <= (al_uop[i].fu == FU_NOP);
           e_exc[t]   <= al_uop[i].exc;
           e_cause[t] <= al_uop[i].exc_cause;
-          e_tval[t]  <= al_uop[i].exc_tval;
+          e_info[t]  <= al_uop[i].exc_tval;
           e_misp[t]  <= 1'b0;
           e_taken[t] <= 1'b0;
-          e_tgt[t]   <= '0;
           e_ff[t]    <= '0;
           t = t + 1'b1;
           na++;
@@ -83,11 +84,13 @@ module kz_rob
           if (cm[k].exc) begin
             e_exc[cm[k].rob_idx]   <= 1'b1;
             e_cause[cm[k].rob_idx] <= cm[k].cause;
-            e_tval[cm[k].rob_idx]  <= cm[k].tval;
           end
+          // a later completion without an exception (e.g. a load's M stage
+          // after an A-stage fault) must not overwrite the tval
+          if (cm[k].exc)                   e_info[cm[k].rob_idx] <= cm[k].tval;
+          else if (!e_exc[cm[k].rob_idx])  e_info[cm[k].rob_idx] <= cm[k].target;
           e_misp[cm[k].rob_idx]  <= cm[k].mispredict;
           e_taken[cm[k].rob_idx] <= cm[k].taken;
-          e_tgt[cm[k].rob_idx]   <= cm[k].target;
           e_ff[cm[k].rob_idx]    <= cm[k].fflags;
         end
       end
