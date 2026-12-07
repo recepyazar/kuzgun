@@ -81,8 +81,8 @@ GitHub Actions runs the same scripts (`scripts/ci/`); every job also runs
 locally with `scripts/ci/run.sh <job>`.
 
 * **Every push / pull request** (`.github/workflows/ci.yml`, ~1 h): 2W
-  model, lock-step ISA (the three expected TESTFAILs are the only ones
-  allowed), directed tests, bench and 30 fuzz seeds.
+  model, lock-step ISA (only the expected `pmpaddr` TESTFAIL is
+  allowed; `ma_data` p/v are N/A), directed tests, bench and 30 fuzz seeds.
 * **Every night** (`.github/workflows/nightly.yml`, 00:00 Türkiye): about
   30 jobs of up to 6 h each, with seeds derived from the date so every
   night tests new programs:

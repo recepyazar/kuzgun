@@ -1,0 +1,7 @@
+# Tests that do not apply to Kuzgun: the test assumes an optional feature
+# the core does not implement. lockstep_all.sh reports them as N/A when they
+# fail with lock-step clean (Kuzgun and Spike take the same path); a
+# MISMATCH or HUNG is still reported as such.
+# <test name>  <reason>
+rv64ui-p-ma_data  misaligned load/store traps (allowed by the spec; OpenSBI emulates them); the test needs hardware support
+rv64ui-v-ma_data  misaligned load/store traps (allowed by the spec; OpenSBI emulates them); the test needs hardware support
