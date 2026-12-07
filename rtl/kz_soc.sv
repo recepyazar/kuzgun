@@ -27,7 +27,8 @@ module kz_soc
 );
   import "DPI-C" function void    kz_uart_putc(input byte c);
   import "DPI-C" function int     kz_uart_getc();          // -1: no input (testbench +uart-rx)
-  import "DPI-C" function void    kz_finish(input int hart, input int code);
+  import "DPI-C" function void    kz_finish(input int hart, input int code, input longint cycles,
+                                            input longint instret);
   import "DPI-C" function void    kz_trace_store(input int hart, input longint addr, input longint data,
                                                  input byte mask);
 
@@ -216,7 +217,7 @@ module kz_soc
           end
         end else if (a >= TEST_BASE && a < TEST_BASE + TEST_SIZE) begin
           // sifive,test0: 0x5555 pass/poweroff, (code<<16)|0x3333 fail, 0x7777 reset
-          if (io_q.we && a[11:3] == '0 && io_q.mask[0]) kz_finish(int'(io_h), int'(wd[31:0]));
+          if (io_q.we && a[11:3] == '0 && io_q.mask[0]) kz_finish(int'(io_h), int'(wd[31:0]), perf[io_h].cycles, perf[io_h].instret);
         end else if (a >= UART_BASE && a < UART_BASE + UART_SIZE) begin
           // 16550 register file (byte registers at offsets 0..7): TX, and a
           // one-byte receive register fed from the testbench (+uart-rx);

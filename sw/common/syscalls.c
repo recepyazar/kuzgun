@@ -21,8 +21,14 @@ volatile uint64_t fromhost __attribute__ ((section (".tohost")));
 // Kuzgun: console output goes to the 16550 UART THR (uncached MMIO) instead
 // of HTIF syscalls (which require a coherent host).
 #define UART_THR ((volatile uint8_t *)0x10000000ul)
+// KZ_MH: one copy of the program per hart (scripts/build_mh_bench.sh): every
+// hart runs main, only hart 0 prints, and the result goes to the sifive,test0
+// device (per hart) instead of tohost.
 static uintptr_t syscall(uintptr_t which, uint64_t arg0, uint64_t arg1, uint64_t arg2)
 {
+#ifdef KZ_MH
+  if (read_csr(mhartid) != 0) return 0;
+#endif
   if (which == SYS_write && arg0 == HTIF_DEV_CONSOLE)
     *UART_THR = *(const char *)arg1;
   return 0;
@@ -50,7 +56,11 @@ void setStats(int enable)
 
 void __attribute__((noreturn)) tohost_exit(uintptr_t code)
 {
+#ifdef KZ_MH
+  *(volatile uint32_t *)0x100000ul = code ? (uint32_t)(code << 16) | 0x3333 : 0x5555;
+#else
   tohost = (code << 1) | 1;
+#endif
   while (1);
 }
 
@@ -80,7 +90,9 @@ void __attribute__((weak)) thread_entry(int cid, int nc)
 {
   // multi-threaded programs override this function.
   // for the case of single-threaded programs, only let core 0 proceed.
+#ifndef KZ_MH
   while (cid != 0);
+#endif
 }
 
 int __attribute__((weak)) main(int argc, char** argv)

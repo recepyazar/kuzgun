@@ -1,5 +1,6 @@
 // Kuzgun Verilator testbench: ELF loader, DRAM model, tohost handling,
 // commit trace (Spike-compatible subset) and performance report.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -31,6 +32,21 @@ static inline bool in_dram(uint64_t a) { return a >= DRAM_BASE && a < DRAM_BASE 
 //   auipc t0,0 ; addi a1,t0,32 ; csrr a0,mhartid ; ld t0,24(t0) ; jr t0 ; .dword entry ; dtb @0x1020
 static const uint64_t BROM_BASE = 0x1000;
 static std::vector<uint8_t> brom(0x10000, 0);
+// boot ROM for one image per hart (+elf-hart=): jump to the entry of image
+// mhartid (table at +64), a1 = dtb at +128
+static void brom_init_harts(const std::vector<uint64_t> &entries, const std::vector<uint8_t> &dtb) {
+  uint32_t code[8] = {0x00000297,    // auipc t0, 0
+                      0xf1402573,    // csrr  a0, mhartid
+                      0x00351313,    // slli  t1, a0, 3
+                      0x00530333,    // add   t1, t1, t0
+                      0x04033303,    // ld    t1, 64(t1)
+                      0x08028593,    // addi  a1, t0, 128
+                      0x00030067,    // jr    t1
+                      0};
+  memcpy(&brom[0], code, sizeof(code));
+  for (size_t h = 0; h < entries.size() && h < 8; h++) memcpy(&brom[64 + 8 * h], &entries[h], 8);
+  if (!dtb.empty() && dtb.size() < brom.size() - 128) memcpy(&brom[128], dtb.data(), dtb.size());
+}
 static void brom_init(uint64_t entry, const std::vector<uint8_t> &dtb) {
   uint32_t code[6] = {0x00000297, 0x02028593, 0xf1402573, 0x0182b283, 0x00028067, 0};
   memcpy(&brom[0], code, sizeof(code));
@@ -118,12 +134,17 @@ static void print_mem_stats(uint64_t inst, uint64_t cycles) {
 // harts of this build (reported by kz_soc through kz_cfg_harts)
 static int g_nharts = 1;
 static std::vector<bool> g_hart_done;
-extern "C" void kz_cfg_harts(int n) { g_nharts = n; g_hart_done.assign(n, false); }
+static std::vector<uint64_t> g_hart_cyc, g_hart_inst;   // counters when the hart reported
+extern "C" void kz_cfg_harts(int n) {
+  g_nharts = n; g_hart_done.assign(n, false); g_hart_cyc.assign(n, 0); g_hart_inst.assign(n, 0);
+}
 // test device write by a hart: a failure ends the run at once; a pass (or a
 // reset request) ends it when every hart has passed
-extern "C" void kz_finish(int hart, int code) {
+extern "C" void kz_finish(int hart, int code, long long cycles, long long instret) {
   if ((code & 0xffff) == 0x3333) { finish_code = (code >> 16) ? (code >> 16) : 1; return; }
-  if (hart >= 0 && hart < (int)g_hart_done.size()) g_hart_done[hart] = true;
+  if (hart >= 0 && hart < (int)g_hart_done.size() && !g_hart_done[hart]) {
+    g_hart_done[hart] = true; g_hart_cyc[hart] = cycles; g_hart_inst[hart] = instret;
+  }
   for (bool d : g_hart_done) if (!d) return;
   finish_code = 0;
 }
@@ -235,6 +256,7 @@ static ElfInfo load_elf(const char *path) {
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   const char *elf = nullptr;
+  std::vector<const char *> elf_harts;   // +elf-hart=<file>, once per hart (one image each)
   const char *trace = nullptr;
   const char *dtb_path = nullptr;
   std::vector<std::string> loads;            // +load=<file>@<addr>: raw file into DRAM (e.g. an initrd)
@@ -246,6 +268,7 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a.rfind("+elf=", 0) == 0) elf = argv[i] + 5;
+    else if (a.rfind("+elf-hart=", 0) == 0) elf_harts.push_back(argv[i] + 10);   // image of hart 0, 1, ...
     else if (a.rfind("+trace=", 0) == 0) trace = argv[i] + 7;
     else if (a.rfind("+dtb=", 0) == 0) dtb_path = argv[i] + 5;
     else if (a.rfind("+max-cycles=", 0) == 0) max_cycles = strtoull(argv[i] + 12, nullptr, 0);
@@ -261,10 +284,17 @@ int main(int argc, char **argv) {
     else if (a.rfind("+progress=", 0) == 0) progress = strtoull(argv[i] + 10, nullptr, 0);
   }
   if (uart_rx) fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
+  if (!elf && !elf_harts.empty()) elf = elf_harts[0];
   if (!elf) { fprintf(stderr, "usage: %s +elf=<file> [+trace=<file>] [+max-cycles=N]\n", argv[0]); return 2; }
   dram.assign(DRAM_SIZE, 0);
   ElfInfo info = load_elf(elf);
   if (!info.ok) return 2;
+  std::vector<uint64_t> hart_entries;
+  for (size_t h = 0; h < elf_harts.size(); h++) {
+    ElfInfo hi = h == 0 ? info : load_elf(elf_harts[h]);
+    if (!hi.ok) return 2;
+    hart_entries.push_back(hi.entry);
+  }
   std::vector<uint8_t> dtb;
   if (dtb_path) {
     std::ifstream df(dtb_path, std::ios::binary);
@@ -282,7 +312,8 @@ int main(int argc, char **argv) {
     }
     memcpy(&dram[addr - DRAM_BASE], d.data(), d.size());
   }
-  brom_init(info.entry, dtb);
+  if (hart_entries.empty()) brom_init(info.entry, dtb);
+  else brom_init_harts(hart_entries, dtb);
   if (trace) trace_fp = fopen(trace, "w");
 
   auto *top = new Vkz_soc;
@@ -328,6 +359,19 @@ int main(int argc, char **argv) {
   if (!quiet) {
     printf("[kuzgun] cycles=%llu instret=%llu IPC=%.3f\n", (unsigned long long)cycles,
            (unsigned long long)inst, cycles ? (double)inst / cycles : 0.0);
+    if (g_nharts > 1) {
+      // per hart, counted until it reported to the test device; the other
+      // statistics below are hart 0 (branches) or summed over all harts
+      uint64_t si = 0, mc = 0;
+      for (int h = 0; h < g_nharts; h++) {
+        if (!g_hart_done[h]) { printf("[kuzgun]   hart %d: did not finish\n", h); continue; }
+        printf("[kuzgun]   hart %d: cycles=%llu instret=%llu IPC=%.3f\n", h, (unsigned long long)g_hart_cyc[h],
+               (unsigned long long)g_hart_inst[h], g_hart_cyc[h] ? (double)g_hart_inst[h] / g_hart_cyc[h] : 0.0);
+        si += g_hart_inst[h]; mc = std::max(mc, g_hart_cyc[h]);
+      }
+      printf("[kuzgun]   all harts: instret=%llu in %llu cycles, throughput IPC=%.3f\n", (unsigned long long)si,
+             (unsigned long long)mc, mc ? (double)si / mc : 0.0);
+    }
     printf("[kuzgun] cond branches=%llu mispredicts=%llu accuracy=%.3f%% MPKI=%.3f\n",
            (unsigned long long)br, (unsigned long long)brm, br ? 100.0 * (br - brm) / br : 100.0,
            inst ? 1000.0 * brm / inst : 0.0);
