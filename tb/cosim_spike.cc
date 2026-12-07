@@ -1,7 +1,8 @@
 // Lock-step co-simulation against Spike (linked as a library).
 //
 // Every instruction Kuzgun commits and every trap it takes is replayed on a
-// Spike hart that has its own copy of memory, and compared on the spot:
+// Spike hart (one per Kuzgun hart, all sharing one copy of memory), and
+// compared on the spot:
 // pc, retire vs. trap, the integer / FP register written and its value,
 // trap cause / epc / tval.  Things that depend on timing or on devices take
 // Kuzgun's value instead of being compared:
@@ -21,6 +22,7 @@
 #include <deque>
 #include <iostream>
 #include <map>
+#include <string>
 #include <vector>
 
 #include "riscv/cfg.h"
@@ -63,9 +65,6 @@ struct Mem : simif_t {
 };
 
 Mem *g_mem = nullptr;
-processor_t *g_p = nullptr;
-reg_t g_misa = 0;
-uint64_t g_ncommit = 0, g_ntrap = 0, g_nirq = 0, g_nstore = 0;
 
 // Store checking: Spike's memory writes (per committed instruction, virtual
 // address) and Kuzgun's writes as they reach the D$ / IO port (physical
@@ -73,13 +72,22 @@ uint64_t g_ncommit = 0, g_ntrap = 0, g_nirq = 0, g_nstore = 0;
 // in order: page offset, byte lanes and data must agree.
 struct SpSt { uint64_t va, data; unsigned size; uint64_t pc; uint32_t insn; };
 struct KzSt { uint64_t pa, data; uint8_t mask; };
-std::deque<SpSt> g_sst;
-std::deque<KzSt> g_kst;
-
 // recent Kuzgun events, printed on a mismatch
 struct Ev { bool trap; uint64_t pc; uint32_t insn; bool rd_en, rd_fp; int rd; uint64_t v; int priv; };
-Ev g_hist[32];
-unsigned g_hn = 0;
+
+// One Spike hart per Kuzgun hart (mhartid = its index), all on the same
+// memory model; each keeps its own store queues, counters and history.
+struct Hart {
+  processor_t *p = nullptr;
+  reg_t misa = 0;
+  uint64_t ncommit = 0, ntrap = 0, nirq = 0, nstore = 0;
+  std::deque<SpSt> sst;
+  std::deque<KzSt> kst;
+  Ev hist[32];
+  unsigned hn = 0;
+};
+std::vector<Hart> g_harts;
+Hart *g = nullptr;                   // the hart the current call is about
 
 bool is_csr(uint32_t insn) { return (insn & 0x7f) == 0x73 && ((insn >> 12) & 7) != 0 && ((insn >> 12) & 7) != 4; }
 unsigned csr_of(uint32_t insn) { return insn >> 20; }
@@ -99,24 +107,25 @@ bool is_load(uint32_t insn) {
 }
 
 void open_pmp() {
-  g_p->put_csr(CSR_PMPADDR0, ~(reg_t)0 >> 10);
-  g_p->put_csr(CSR_PMPCFG0, PMP_NAPOT | PMP_R | PMP_W | PMP_X);
+  g->p->put_csr(CSR_PMPADDR0, ~(reg_t)0 >> 10);
+  g->p->put_csr(CSR_PMPCFG0, PMP_NAPOT | PMP_R | PMP_W | PMP_X);
 }
 
 uint32_t expand(uint32_t insn, bool rvc) { return rvc ? (insn & 0xffff) : insn; }
 
 void dump(const char *why) {
-  state_t *s = g_p->get_state();
-  fprintf(stderr, "[cosim] MISMATCH after %llu commits, %llu traps: %s\n",
-          (unsigned long long)g_ncommit, (unsigned long long)g_ntrap, why);
+  state_t *s = g->p->get_state();
+  std::string who = g_harts.size() > 1 ? " on hart " + std::to_string(g - g_harts.data()) : "";
+  fprintf(stderr, "[cosim] MISMATCH%s after %llu commits, %llu traps: %s\n", who.c_str(),
+          (unsigned long long)g->ncommit, (unsigned long long)g->ntrap, why);
   fprintf(stderr, "[cosim] spike: pc=0x%016llx prv=%d mcause=0x%llx mepc=0x%llx scause=0x%llx sepc=0x%llx\n",
           (unsigned long long)s->pc, (int)s->prv, (unsigned long long)s->mcause->read(),
           (unsigned long long)s->mepc->read(), (unsigned long long)s->scause->read(),
           (unsigned long long)s->sepc->read());
   fprintf(stderr, "[cosim] last Kuzgun events (oldest first):\n");
-  unsigned n = g_hn < 32 ? g_hn : 32;
-  for (unsigned i = g_hn - n; i < g_hn; i++) {
-    const Ev &e = g_hist[i % 32];
+  unsigned n = g->hn < 32 ? g->hn : 32;
+  for (unsigned i = g->hn - n; i < g->hn; i++) {
+    const Ev &e = g->hist[i % 32];
     if (e.trap)
       fprintf(stderr, "  trap   epc=0x%016llx cause=%u%s\n", (unsigned long long)e.pc, e.insn, e.rd_en ? " (irq)" : "");
     else if (e.rd_en)
@@ -130,22 +139,22 @@ void dump(const char *why) {
 // one Spike step with interrupts kept from being taken; returns true if an
 // instruction retired
 bool step_noirq(uint32_t insn) {
-  state_t *s = g_p->get_state();
+  state_t *s = g->p->get_state();
   bool touches_ie = is_csr(insn) && (csr_of(insn) == CSR_MIE || csr_of(insn) == CSR_SIE);
   reg_t mie = s->mie->read(), mip = s->mip->read();
   if (touches_ie) s->mip->backdoor_write_with_mask(~(reg_t)0, 0);
-  else g_p->put_csr(CSR_MIE, 0);
+  else g->p->put_csr(CSR_MIE, 0);
   reg_t ret0 = s->minstret->read(), pc0 = s->pc;
   s->log_reg_write.clear();
   s->log_mem_write.clear();
   g_mem->mmio_read = false;
-  g_p->step(1);
+  g->p->step(1);
   bool retired = s->minstret->read() != ret0;
   if (retired)
     for (auto &w : s->log_mem_write)
-      g_sst.push_back({std::get<0>(w), std::get<1>(w), std::get<2>(w), pc0, insn});
+      g->sst.push_back({std::get<0>(w), std::get<1>(w), std::get<2>(w), pc0, insn});
   if (touches_ie) s->mip->backdoor_write_with_mask(~(reg_t)0, mip);
-  else g_p->put_csr(CSR_MIE, mie);
+  else g->p->put_csr(CSR_MIE, mie);
   return retired;
 }
 
@@ -156,8 +165,8 @@ bool csr_absent(unsigned c) { return c >= 0x7a0 && c <= 0x7a5; }
 // make Spike take an illegal-instruction trap at its current pc: put an
 // illegal encoding there for one step, then restore the word and tval
 bool force_illegal(uint64_t tval) {
-  state_t *s = g_p->get_state();
-  mmu_t *mmu = g_p->get_mmu();
+  state_t *s = g->p->get_state();
+  mmu_t *mmu = g->p->get_mmu();
   reg_t pc = s->pc;
   // pc must be a physical address (M mode or bare translation)
   bool bare = s->prv == PRV_M || get_field(s->satp->read(), SATP64_MODE) == SATP_MODE_OFF;
@@ -170,17 +179,17 @@ bool force_illegal(uint64_t tval) {
   bool retired = step_noirq(0);
   memcpy(host, &orig, 4);
   mmu->flush_icache();
-  g_p->put_csr(s->prv == PRV_M ? CSR_MTVAL : CSR_STVAL, tval);
+  g->p->put_csr(s->prv == PRV_M ? CSR_MTVAL : CSR_STVAL, tval);
   return !retired;
 }
 
 void dump(const char *why);
 bool match_stores(char *why, size_t wl) {
-  while (!g_sst.empty() && !g_kst.empty()) {
-    SpSt e = g_sst.front();
-    KzSt k = g_kst.front();
-    g_sst.pop_front(); g_kst.pop_front();
-    g_nstore++;
+  while (!g->sst.empty() && !g->kst.empty()) {
+    SpSt e = g->sst.front();
+    KzSt k = g->kst.front();
+    g->sst.pop_front(); g->kst.pop_front();
+    g->nstore++;
     unsigned off = e.va & 7;
     uint8_t mask = (uint8_t)(((1u << e.size) - 1) << off);
     uint64_t lanes = 0, want = 0;
@@ -190,7 +199,7 @@ bool match_stores(char *why, size_t wl) {
     if ((e.va & 0xff8) != (k.pa & 0xff8) || mask != k.mask || (k.data & lanes) != want) {
       snprintf(why, wl, "store #%llu of 0x%llx (0x%08x): spike va=0x%llx size=%u data=0x%llx, "
                "kuzgun pa=0x%llx mask=0x%02x data=0x%016llx",
-               (unsigned long long)g_nstore, (unsigned long long)e.pc, e.insn, (unsigned long long)e.va,
+               (unsigned long long)g->nstore, (unsigned long long)e.pc, e.insn, (unsigned long long)e.va,
                e.size, (unsigned long long)e.data, (unsigned long long)k.pa, k.mask, (unsigned long long)k.data);
       return false;
     }
@@ -199,7 +208,7 @@ bool match_stores(char *why, size_t wl) {
 }
 
 bool check_trap_state(uint64_t epc, uint64_t cause, uint64_t tval, bool irq, char *why, size_t wl) {
-  state_t *s = g_p->get_state();
+  state_t *s = g->p->get_state();
   bool m = s->prv == PRV_M;
   reg_t xcause = m ? s->mcause->read() : s->scause->read();
   reg_t xepc = m ? s->mepc->read() : s->sepc->read();
@@ -218,7 +227,7 @@ bool check_trap_state(uint64_t epc, uint64_t cause, uint64_t tval, bool irq, cha
 
 bool cosim_init(const uint8_t *dram, uint64_t dram_base, uint64_t dram_size,
                 const uint8_t *brom, uint64_t brom_base, uint64_t brom_size, const char *isa,
-                const char *priv) {
+                const char *priv, int nharts) {
   g_mem = new Mem;
   g_mem->dram_base = dram_base;
   g_mem->brom_base = brom_base;
@@ -229,22 +238,27 @@ bool cosim_init(const uint8_t *dram, uint64_t dram_base, uint64_t dram_size,
   g_mem->cfg.trigger_count = 0;
   g_mem->cfg.wfi_as_nop = true;     // Kuzgun's WFI commits once it stops waiting
   g_mem->cfg.mem_layout = {mem_cfg_t(dram_base, dram_size)};
-  g_p = new processor_t(isa, priv, &g_mem->cfg, g_mem, 0, false, fopen("/dev/null", "w"), std::cerr);
-  g_mem->harts[0] = g_p;
-  g_p->set_max_vaddr_bits(strchr(priv, 'S') ? 39 : 0);   // Kuzgun: Sv39 with S mode, else no MMU
-  g_p->enable_log_commits();
-  g_p->reset();
-  g_misa = g_p->get_state()->misa->read();
-  open_pmp();
+  g_harts.resize(nharts);
+  for (int h = 0; h < nharts; h++) {
+    g = &g_harts[h];
+    g->p = new processor_t(isa, priv, &g_mem->cfg, g_mem, h, false, fopen("/dev/null", "w"), std::cerr);
+    g_mem->harts[h] = g->p;
+    g->p->set_max_vaddr_bits(strchr(priv, 'S') ? 39 : 0);   // Kuzgun: Sv39 with S mode, else no MMU
+    g->p->enable_log_commits();
+    g->p->reset();
+    g->misa = g->p->get_state()->misa->read();
+    open_pmp();
+  }
   return true;
 }
 
-bool cosim_commit(uint64_t pc, uint32_t insn, bool rvc, bool rd_en, bool rd_fp, int rd, uint64_t wdata, int priv) {
+bool cosim_commit(int hart, uint64_t pc, uint32_t insn, bool rvc, bool rd_en, bool rd_fp, int rd, uint64_t wdata, int priv) {
   char why[512];
-  state_t *s = g_p->get_state();
+  g = &g_harts[hart];
+  state_t *s = g->p->get_state();
   insn = expand(insn, rvc);
-  g_hist[g_hn++ % 32] = {false, pc, insn, rd_en, rd_fp, rd, wdata, priv};
-  g_ncommit++;
+  g->hist[g->hn++ % 32] = {false, pc, insn, rd_en, rd_fp, rd, wdata, priv};
+  g->ncommit++;
   if (s->pc != pc) {
     snprintf(why, sizeof why, "pc: kuzgun 0x%llx, spike 0x%llx", (unsigned long long)pc, (unsigned long long)s->pc);
     dump(why); return false;
@@ -264,10 +278,10 @@ bool cosim_commit(uint64_t pc, uint32_t insn, bool rvc, bool rd_en, bool rd_fp, 
     if (rd_fp) { freg_t f; f.v[0] = wdata; f.v[1] = ~(uint64_t)0; s->FPR.write(rd, f); }
     else s->XPR.write(rd, wdata);
   }
-  if (csr && csr_of(insn) == CSR_MISA) g_p->put_csr(CSR_MISA, g_misa);
+  if (csr && csr_of(insn) == CSR_MISA) g->p->put_csr(CSR_MISA, g->misa);
   // Kuzgun drops the LR reservation on every trap and xRET (allowed: an SC
   // may fail for such reasons); Spike keeps it, so drop it there too
-  if (insn == 0x30200073 || insn == 0x10200073) g_p->get_mmu()->yield_load_reservation();
+  if (insn == 0x30200073 || insn == 0x10200073) g->p->get_mmu()->yield_load_reservation();
   if (csr && csr_of(insn) >= 0x3a0 && csr_of(insn) <= 0x3ef) open_pmp();
   if (!match_stores(why, sizeof why)) { dump(why); return false; }
   if (take) return true;
@@ -297,11 +311,12 @@ bool cosim_commit(uint64_t pc, uint32_t insn, bool rvc, bool rd_en, bool rd_fp, 
   return true;
 }
 
-bool cosim_trap(uint64_t epc, int cause, bool irq, uint64_t tval) {
+bool cosim_trap(int hart, uint64_t epc, int cause, bool irq, uint64_t tval) {
   char why[512];
-  state_t *s = g_p->get_state();
-  g_hist[g_hn++ % 32] = {true, epc, (uint32_t)cause, irq, false, 0, tval, 0};
-  g_ntrap++;
+  g = &g_harts[hart];
+  state_t *s = g->p->get_state();
+  g->hist[g->hn++ % 32] = {true, epc, (uint32_t)cause, irq, false, 0, tval, 0};
+  g->ntrap++;
   if (s->pc != epc) {
     snprintf(why, sizeof why, "trap epc: kuzgun 0x%llx, spike pc 0x%llx", (unsigned long long)epc,
              (unsigned long long)s->pc);
@@ -309,11 +324,11 @@ bool cosim_trap(uint64_t epc, int cause, bool irq, uint64_t tval) {
   }
   reg_t ret0 = s->minstret->read();
   if (irq) {
-    g_nirq++;
+    g->nirq++;
     reg_t mip = s->mip->read();
     s->mip->backdoor_write_with_mask(~(reg_t)0, (reg_t)1 << cause);
     s->log_reg_write.clear();
-    g_p->step(1);
+    g->p->step(1);
     s->mip->backdoor_write_with_mask(~(reg_t)0, mip);
     if (s->minstret->read() != ret0) {
       snprintf(why, sizeof why, "kuzgun took interrupt %d at 0x%llx, spike executed the instruction instead",
@@ -336,17 +351,18 @@ bool cosim_trap(uint64_t epc, int cause, bool irq, uint64_t tval) {
     }
   }
   if (!check_trap_state(epc, (uint64_t)cause, tval, irq, why, sizeof why)) { dump(why); return false; }
-  g_p->get_mmu()->yield_load_reservation();
+  g->p->get_mmu()->yield_load_reservation();
   return true;
 }
 
-bool cosim_store(uint64_t pa, uint64_t data, uint8_t mask) {
+bool cosim_store(int hart, uint64_t pa, uint64_t data, uint8_t mask) {
   char why[512];
-  g_kst.push_back({pa, data, mask});
-  if (g_kst.size() > 64) {
+  g = &g_harts[hart];
+  g->kst.push_back({pa, data, mask});
+  if (g->kst.size() > 64) {
     snprintf(why, sizeof why, "kuzgun wrote memory (pa=0x%llx mask=0x%02x data=0x%016llx) with no matching "
-             "store on spike", (unsigned long long)g_kst.front().pa, g_kst.front().mask,
-             (unsigned long long)g_kst.front().data);
+             "store on spike", (unsigned long long)g->kst.front().pa, g->kst.front().mask,
+             (unsigned long long)g->kst.front().data);
     dump(why); return false;
   }
   if (!match_stores(why, sizeof why)) { dump(why); return false; }
@@ -354,10 +370,14 @@ bool cosim_store(uint64_t pa, uint64_t data, uint8_t mask) {
 }
 
 void cosim_report() {
-  fprintf(stderr, "[cosim] lock-step: %llu commits, %llu traps (%llu interrupts), %llu stores matched Spike\n",
-          (unsigned long long)g_ncommit, (unsigned long long)g_ntrap, (unsigned long long)g_nirq,
-          (unsigned long long)g_nstore);
-  if (!g_kst.empty() || g_sst.size() > 0)
-    fprintf(stderr, "[cosim] at exit: %zu kuzgun / %zu spike stores not yet matched (in flight)\n",
-            g_kst.size(), g_sst.size());
+  for (size_t h = 0; h < g_harts.size(); h++) {
+    g = &g_harts[h];
+    std::string who = g_harts.size() > 1 ? " hart " + std::to_string(h) : "";
+    fprintf(stderr, "[cosim]%s lock-step: %llu commits, %llu traps (%llu interrupts), %llu stores matched Spike\n",
+            who.c_str(), (unsigned long long)g->ncommit, (unsigned long long)g->ntrap,
+            (unsigned long long)g->nirq, (unsigned long long)g->nstore);
+    if (!g->kst.empty() || g->sst.size() > 0)
+      fprintf(stderr, "[cosim]%s at exit: %zu kuzgun / %zu spike stores not yet matched (in flight)\n",
+              who.c_str(), g->kst.size(), g->sst.size());
+  }
 }

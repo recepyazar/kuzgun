@@ -20,6 +20,7 @@ module kz_core
   input  logic         meip,
   input  logic         seip,
   input  logic [63:0]  mtime,
+  input  logic [HID_W-1:0] hartid,
   // debug
   output logic         dbg_st_valid,
   output logic [55:0]  dbg_st_addr,
@@ -498,7 +499,7 @@ module kz_core
     .t_valid, .t_irq, .t_code, .t_epc, .t_tval, .t_pc,
     .mret, .sret, .x_pc,
     .n_retire(commit_cnt), .fflags_acc, .fs_dirty,
-    .mtip, .msip, .meip, .seip, .mtime,
+    .mtip, .msip, .meip, .seip, .mtime, .hartid,
     .irq_take, .irq_code, .irq_pend_local,
     .state(csr)
   );
@@ -816,10 +817,10 @@ module kz_core
       kz_stat(c, lost);
     end
   end
-  import "DPI-C" function void kz_trace_commit(input longint pc, input int insn, input int rvc,
+  import "DPI-C" function void kz_trace_commit(input int hart, input longint pc, input int insn, input int rvc,
                                                input int rd_en, input int rd_fp, input int rd,
                                                input longint wdata, input int priv_lvl);
-  import "DPI-C" function void kz_trace_trap(input longint epc, input int cause, input int irq,
+  import "DPI-C" function void kz_trace_trap(input int hart, input longint epc, input int cause, input int irq,
                                              input longint tval);
   always_ff @(posedge clk) begin
     if (rst_n) begin
@@ -828,11 +829,11 @@ module kz_core
           logic [63:0] v;
           v = (i == 0 && sys_wb) ? c_rdata : prf[hd[i].uop.pdst];
           if (hd[i].uop.pdst == '0) v = '0;
-          kz_trace_commit(hd[i].uop.pc, hd[i].uop.raw, int'(hd[i].uop.rvc), int'(hd[i].uop.rd_en),
+          kz_trace_commit(int'(hartid), hd[i].uop.pc, hd[i].uop.raw, int'(hd[i].uop.rvc), int'(hd[i].uop.rd_en),
                           int'(hd[i].uop.rd_fp), int'(hd[i].uop.rd), v, int'(csr.priv));
         end
       end
-      if (t_valid) kz_trace_trap(t_epc, int'(t_code), int'(t_irq), t_tval);
+      if (t_valid) kz_trace_trap(int'(hartid), t_epc, int'(t_code), int'(t_irq), t_tval);
     end
   end
 `endif

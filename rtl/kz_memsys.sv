@@ -1,9 +1,13 @@
 // ============================================================================
 // Memory subsystem below the L1s:
-//   I$ ---\
-//          >-- arbiter --> [L2 (can be bypassed at run time)] --> DRAM model
-//   D$ ---/
-// Read responses are routed back to the L1s by request id (MID_IC / MID_DC).
+//   I$ 0 ---\
+//   D$ 0 ----\
+//   ...       >-- arbiter --> [L2 (can be bypassed at run time)] --> DRAM model
+//   I$ N-1 --/
+//   D$ N-1 -/
+// The arbiter serves the 2 * NUM_HARTS L1s in round-robin order and puts the
+// hart number into the upper request-id bits; read responses are routed back
+// by request id (hart, MID_IC / MID_DC) with the hart bits cleared again.
 // ============================================================================
 module kz_memsys
   import kz_pkg::*;
@@ -16,31 +20,56 @@ module kz_memsys
   input  logic [7:0]  mem_jitter,     // DRAM stress knobs (see kz_dram)
   input  logic [6:0]  mem_stall,
   input  logic [31:0] stress_seed,
-  input  line_req_t   ic_req,
-  output line_rsp_t   ic_rsp,
-  input  line_req_t   dc_req,
-  output line_rsp_t   dc_rsp
+  input  line_req_t   ic_req [NUM_HARTS],
+  output line_rsp_t   ic_rsp [NUM_HARTS],
+  input  line_req_t   dc_req [NUM_HARTS],
+  output line_rsp_t   dc_rsp [NUM_HARTS]
 );
   // ---------------------------------------------------------------- L1 arbiter
+  // sources: 2h = I$ of hart h, 2h + 1 = D$ of hart h; rr is the source
+  // favoured next (the one after the last granted)
+  localparam int NS  = 2 * NUM_HARTS;
+  localparam int SW  = $clog2(NS);
+  line_req_t src_req [NS];
   line_req_t up_req;
   line_rsp_t up_rsp;
-  logic      rr, pick_d;
+  logic [SW-1:0] rr, pick;
 
-  assign pick_d = dc_req.valid && (!ic_req.valid || rr);
-  assign up_req = pick_d ? dc_req : ic_req;
+  for (genvar h = 0; h < NUM_HARTS; h++) begin : g_src
+    assign src_req[2*h]     = ic_req[h];
+    assign src_req[2*h + 1] = dc_req[h];
+  end
 
   always_comb begin
-    ic_rsp = up_rsp;
-    dc_rsp = up_rsp;
-    ic_rsp.gnt    = up_rsp.gnt && !pick_d && ic_req.valid;
-    dc_rsp.gnt    = up_rsp.gnt &&  pick_d;
-    ic_rsp.rvalid = up_rsp.rvalid && (up_rsp.rid[MID_W-1:4] == MID_IC[MID_W-1:4]);
-    dc_rsp.rvalid = up_rsp.rvalid && (up_rsp.rid[MID_W-1:4] == MID_DC[MID_W-1:4]);
+    pick = rr;
+    for (int k = NS - 1; k >= 0; k--) begin
+      int i;
+      i = (int'(rr) + k) % NS;
+      if (src_req[i].valid) pick = SW'(i);
+    end
+    up_req = src_req[pick];
+    if (HART_W > 0) up_req.id = up_req.id | (MID_W'(int'(pick) / 2) << 6);
+  end
+
+  for (genvar h = 0; h < NUM_HARTS; h++) begin : g_rsp
+    logic mine;
+    assign mine = (HART_W == 0) || (int'(up_rsp.rid) >> 6) == h;
+    always_comb begin
+      line_rsp_t r;
+      r = up_rsp;
+      r.rid = MID_W'(up_rsp.rid[5:0]);             // hart bits cleared
+      ic_rsp[h] = r;
+      dc_rsp[h] = r;
+      ic_rsp[h].gnt    = up_rsp.gnt && int'(pick) == 2*h     && src_req[2*h].valid;
+      dc_rsp[h].gnt    = up_rsp.gnt && int'(pick) == 2*h + 1 && src_req[2*h + 1].valid;
+      ic_rsp[h].rvalid = up_rsp.rvalid && mine && up_rsp.rid[5:4] == MID_IC[5:4];
+      dc_rsp[h].rvalid = up_rsp.rvalid && mine && up_rsp.rid[5:4] == MID_DC[5:4];
+    end
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) rr <= 1'b0;
-    else if (up_rsp.gnt && up_req.valid) rr <= !pick_d;
+    if (!rst_n) rr <= '0;
+    else if (up_rsp.gnt && up_req.valid) rr <= SW'((int'(pick) + 1) % NS);
   end
 
   // ---------------------------------------------------------------- L2 / bypass

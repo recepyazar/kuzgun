@@ -706,9 +706,21 @@ package kz_pkg;
   // one response carrying the request id; writes are posted (no response).
   // The accepting level applies requests in acceptance order, so a write
   // followed by a read of the same line always returns the written data.
-  localparam int MID_W = 6;                    // request id width
-  localparam logic [MID_W-1:0] MID_IC = 6'h00; // I$ ids: 0x00..0x0F
-  localparam logic [MID_W-1:0] MID_DC = 6'h10; // D$ ids: 0x10..0x1F (MSHR index)
+  // Harts: NUM_HARTS cores, each with its own L1s, sharing the memory system
+  // and the IO devices (no coherence yet: software keeps data private).
+`ifdef KZ_NUM_HARTS
+  localparam int NUM_HARTS = `KZ_NUM_HARTS;
+`else
+  localparam int NUM_HARTS = 1;
+`endif
+  localparam int HART_W = (NUM_HARTS > 1) ? $clog2(NUM_HARTS) : 0;
+  localparam int HID_W  = (HART_W > 0) ? HART_W : 1;   // for hart-number signals
+  // Request id: {hart, source, index}. A core produces the low 6 bits (its
+  // hart bits are 0); kz_memsys inserts the hart number on the way down and
+  // clears it again in the response to the core.
+  localparam int MID_W = 6 + HART_W;           // request id width
+  localparam logic [MID_W-1:0] MID_IC = MID_W'(6'h00); // I$ ids: 0x00..0x0F
+  localparam logic [MID_W-1:0] MID_DC = MID_W'(6'h10); // D$ ids: 0x10..0x1F (MSHR index)
   typedef struct packed {
     logic             valid;
     logic             we;

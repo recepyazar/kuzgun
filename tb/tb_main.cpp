@@ -115,10 +115,17 @@ static void print_mem_stats(uint64_t inst, uint64_t cycles) {
          (unsigned long long)st[PF_USEFUL], pct(st[PF_USEFUL], st[PF_ISSUE]), (unsigned long long)st[PF_LATE]);
 }
 
-extern "C" void kz_finish(int code) {
-  if ((code & 0xffff) == 0x5555) finish_code = 0;
-  else if ((code & 0xffff) == 0x3333) finish_code = (code >> 16) ? (code >> 16) : 1;
-  else finish_code = 0;   // reset request: treat as end of run
+// harts of this build (reported by kz_soc through kz_cfg_harts)
+static int g_nharts = 1;
+static std::vector<bool> g_hart_done;
+extern "C" void kz_cfg_harts(int n) { g_nharts = n; g_hart_done.assign(n, false); }
+// test device write by a hart: a failure ends the run at once; a pass (or a
+// reset request) ends it when every hart has passed
+extern "C" void kz_finish(int hart, int code) {
+  if ((code & 0xffff) == 0x3333) { finish_code = (code >> 16) ? (code >> 16) : 1; return; }
+  if (hart >= 0 && hart < (int)g_hart_done.size()) g_hart_done[hart] = true;
+  for (bool d : g_hart_done) if (!d) return;
+  finish_code = 0;
 }
 static uint64_t g_cyc = 0;          // current cycle (for +uart-ts / +trace-cyc)
 static bool cosim_on = false;       // +cosim: lock-step comparison against Spike
@@ -155,28 +162,33 @@ extern "C" void kz_uart_putc(char c) {
   uart_bol = (c == '\n');
 }
 
-extern "C" void kz_trace_commit(long long pc, int insn, int rvc, int rd_en, int rd_fp, int rd,
+extern "C" void kz_trace_commit(int hart, long long pc, int insn, int rvc, int rd_en, int rd_fp, int rd,
                                 long long wdata, int priv) {
   if (cosim_on && finish_code < 0 &&
-      !cosim_commit((uint64_t)pc, (uint32_t)insn, rvc, rd_en, rd_fp, rd, (uint64_t)wdata, priv))
+      !cosim_commit(hart, (uint64_t)pc, (uint32_t)insn, rvc, rd_en, rd_fp, rd, (uint64_t)wdata, priv))
     finish_code = 99;
   if (!trace_fp) return;
   if (trace_cyc) fprintf(trace_fp, "[%llu] ", (unsigned long long)g_cyc);
   if (rvc)
-    fprintf(trace_fp, "core   0: %d 0x%016llx (0x%04x)", priv, (unsigned long long)pc, insn & 0xffff);
+    fprintf(trace_fp, "core %3d: %d 0x%016llx (0x%04x)", hart, priv, (unsigned long long)pc, insn & 0xffff);
   else
-    fprintf(trace_fp, "core   0: %d 0x%016llx (0x%08x)", priv, (unsigned long long)pc, (unsigned)insn);
+    fprintf(trace_fp, "core %3d: %d 0x%016llx (0x%08x)", hart, priv, (unsigned long long)pc, (unsigned)insn);
   if (rd_en) {
     if (rd_fp) fprintf(trace_fp, " f%-2d 0x%016llx", rd, (unsigned long long)wdata);
     else       fprintf(trace_fp, " x%-2d 0x%016llx", rd, (unsigned long long)wdata);
   }
   fprintf(trace_fp, "\n");
 }
-extern "C" void kz_trace_trap(long long epc, int cause, int irq, long long tval) {
-  if (cosim_on && finish_code < 0 && !cosim_trap((uint64_t)epc, cause, irq, (uint64_t)tval))
+// a write of hart <hart> reaching its D$ / IO port (lock-step store checking)
+extern "C" void kz_trace_store(int hart, long long addr, long long data, char mask) {
+  if (cosim_on && finish_code < 0 && !cosim_store(hart, (uint64_t)addr, (uint64_t)data, (uint8_t)mask))
+    finish_code = 99;
+}
+extern "C" void kz_trace_trap(int hart, long long epc, int cause, int irq, long long tval) {
+  if (cosim_on && finish_code < 0 && !cosim_trap(hart, (uint64_t)epc, cause, irq, (uint64_t)tval))
     finish_code = 99;
   if (!trace_fp) return;
-  fprintf(trace_fp, "core   0: exception %s%d epc 0x%016llx tval 0x%016llx\n", irq ? "irq " : "", cause,
+  fprintf(trace_fp, "core %3d: exception %s%d epc 0x%016llx tval 0x%016llx\n", hart, irq ? "irq " : "", cause,
           (unsigned long long)epc, (unsigned long long)tval);
 }
 
@@ -279,7 +291,8 @@ int main(int argc, char **argv) {
   if (cosim_on) {
     std::string isa = cosim_isa ? cosim_isa : g_isa;
     fprintf(stderr, "[cosim] Spike ISA %s, privilege %s\n", isa.c_str(), g_priv.c_str());
-    cosim_init(dram.data(), DRAM_BASE, DRAM_SIZE, brom.data(), BROM_BASE, brom.size(), isa.c_str(), g_priv.c_str());
+    cosim_init(dram.data(), DRAM_BASE, DRAM_SIZE, brom.data(), BROM_BASE, brom.size(), isa.c_str(), g_priv.c_str(),
+               g_nharts);
   }
   // hold reset for 4096 cycles: the branch predictor initialises its SRAM
   // arrays (one row per cycle) while reset is asserted
@@ -291,9 +304,6 @@ int main(int argc, char **argv) {
   for (; cyc < max_cycles; cyc++) {
     g_cyc = cyc;
     top->clk = 1; top->eval();
-    if (cosim_on && top->dbg_st_valid && finish_code < 0 &&
-        !cosim_store(top->dbg_st_addr, top->dbg_st_data, top->dbg_st_mask))
-      finish_code = 99;
     if (top->dbg_st_valid && info.tohost && (top->dbg_st_addr & ~7ull) == (info.tohost & ~7ull)) {
       uint64_t v = top->dbg_st_data;
       if (v & 1) { rc = (int)(v >> 1); break; }
