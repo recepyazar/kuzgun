@@ -1,29 +1,53 @@
-# Abstract coherence protocol model (formal/coherence/coh_model.sv):
-# 2 MESI L1s, inclusive L2 with a directory, A/B/C/D/E channels, one line.
+# Abstract coherence protocol models: MESI L1s, inclusive L2 with a directory,
+# A/B/C/D/E channels.
+#   coh_model.sv  : one line.   Tasks cover / bmc / prove (N = 2 cores),
+#                               cover3 / bmc3 / prove3 (N = 3).
+#   coh_model2.sv : two lines, one active transaction per line, channels
+#                   shared by the lines.  Tasks l2cover / l2bmc / l2prove
+#                   (N = 2), l2cover3 / l2bmc3 / l2prove3 (N = 3).
+# Status (Dec 2026): prove (N=2) ~2.5 min, prove3 ~80 min, bmc3 ~5 min,
+# l2bmc (depth 40) ~15-25 min; l2prove did not converge in 3.5 h (PDR stuck
+# at frame 4-5); l2bmc3 / l2prove3 not run.
 # run: (cd formal/coherence && PATH=../../tools/install/bin:../../tools/install/venv/bin:$PATH sby -f coh.sby bmc)
 [tasks]
-cover
-bmc
-prove
+cover    covg m1n2
+bmc      bmcg m1n2
+prove    prvg m1n2
+cover3   covg m1n3
+bmc3     bmcg m1n3
+prove3   prvg m1n3
+l2cover  covg m2n2
+l2bmc    bmcg m2n2
+l2prove  prvg m2n2
+l2cover3 covg m2n3
+l2bmc3   bmcg m2n3
+l2prove3 prvg m2n3
 
 [options]
-cover: mode cover
-cover: depth 30
-bmc: mode bmc
-bmc: depth 40
-prove: mode prove
-prove: depth 20
-bmc: aigsmt z3
-prove: aigsmt z3
+covg: mode cover
+covg: depth 30
+bmcg: mode bmc
+bmcg: depth 40
+bmcg: aigsmt z3
+prvg: mode prove
+prvg: depth 20
+prvg: aigsmt z3
 
 [engines]
-cover: smtbmc z3
-bmc: abc bmc3
-prove: abc pdr
+covg: smtbmc z3
+bmcg: abc bmc3
+prvg: abc pdr
 
 [script]
-read_slang --top coh_model coh_model.sv
-prep -top coh_model
+m1n2: read_slang --top coh_model coh_model.sv
+m1n3: read_slang --top coh_model -G N=3 coh_model.sv
+m2n2: read_slang --top coh_model2 coh_model2.sv
+m2n3: read_slang --top coh_model2 -G N=3 coh_model2.sv
+m1n2: prep -top coh_model
+m1n3: prep -top coh_model
+m2n2: prep -top coh_model2
+m2n3: prep -top coh_model2
 
 [files]
 coh_model.sv
+coh_model2.sv

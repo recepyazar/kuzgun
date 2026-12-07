@@ -5,10 +5,11 @@ site/
 *.log
 !docs/*/linux_boot.log
 sw/linux/init
-formal/*/*_bmc/
-formal/*/*_prove*/
-formal/*/*_cover/
+formal/*/*bmc*/
+formal/*/*prove*/
+formal/*/*cover*/
 formal/*/run_*.log
+formal/*/*/status.sqlite*
 formal/*/iq/
 tools/bp_ref/bp_ref
 

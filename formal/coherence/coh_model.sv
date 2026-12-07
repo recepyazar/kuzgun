@@ -2,7 +2,7 @@
 // MESI L1s, an inclusive L2 with a precise directory, TileLink-C-like
 // channels A (acquire / get), B (probe), C (probe ack / release), D (grant /
 // access ack / release ack), E (grant ack); one active transaction per line
-// at the L2.  One cache line, DW-bit data, N cores.
+// at the L2.  One cache line, DW-bit data, N cores (proved with N = 2 and 3).
 // Each cycle every core may start a load, a store (value chosen by the
 // solver), an eviction, an LR or an SC, and its I$ may read the line (Get);
 // the L2 may evict the line (back-invalidating every L1 copy).
@@ -326,7 +326,11 @@ module coh_model #(
   // reachability
   l1s_e st_q [N];
   logic busy_q; acq_e rqk_q; logic resv_q [N];
-  always_ff @(posedge clk) begin st_q <= st; busy_q <= busy; rqk_q <= rq_k; resv_q <= resv; end
+  always_ff @(posedge clk)          // reset too: the covers must not start from arbitrary values
+    if (rst) begin
+      for (int i = 0; i < N; i++) begin st_q[i] <= I; resv_q[i] <= 1'b0; end
+      busy_q <= 1'b0; rqk_q <= NTOB;
+    end else begin st_q <= st; busy_q <= busy; rqk_q <= rq_k; resv_q <= resv; end
   // ghost for the cover: core i's reservation ended without an SC (a probe
   // took write permission, or an eviction) and no SC or new LR since
   logic lost [N];
@@ -342,5 +346,14 @@ module coh_model #(
     cover (rq_k == GET && busy && probes != '0);            // I$ read probing an owner
     cover (sc_ev[0] == 2'd1);                               // an SC succeeded
     cover (sc_ev[0] == 2'd2 && lost[0]);                    // an SC failed: its reservation was lost
+  end
+  // with 3+ cores: a write / upgrade probing two sharers at once
+  if (N >= 3) begin : g_cov3
+    always_comb if (!rst) begin
+      int np;
+      np = 0;
+      for (int i = 0; i < N; i++) if (probes[i]) np++;
+      cover (busy && rq_k inside {NTOT, BTOT} && np >= 2);
+    end
   end
 endmodule
