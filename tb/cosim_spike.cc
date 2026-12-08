@@ -18,6 +18,7 @@
 #include "cosim_spike.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <iostream>
@@ -29,6 +30,8 @@
 #include "riscv/mmu.h"
 #include "riscv/processor.h"
 #include "riscv/simif.h"
+
+uint64_t cosim_cycle = 0;   // set by the testbench every cycle (shared-memory load check)
 
 namespace {
 
@@ -89,6 +92,61 @@ struct Hart {
 std::vector<Hart> g_harts;
 Hart *g = nullptr;                   // the hart the current call is about
 
+// Several harts: Spike runs them one after the other in commit order, the
+// real harts interleave, so a load from shared data may legally return
+// another value than Spike's.  The testbench keeps a shadow of memory built
+// from the stores in the order they were performed (written into a D$ that
+// holds the line with T, i.e. globally visible), with each dword's recent
+// values; a load whose value differs from Spike's is accepted if it equals
+// the dword's value now or within the last SH_WINDOW cycles, and Spike's
+// register then takes Kuzgun's value (a value counts until the store that
+// replaced it, so it is readable for SH_WINDOW cycles after being replaced).
+// Anything else is a mismatch.
+// (Plain loads only: AMO / LR / SC results are not reconciled yet.)
+const uint8_t *g_live_dram = nullptr;   // the testbench's memory (initial values)
+uint64_t g_live_base = 0, g_live_size = 0;
+struct ShVal { uint64_t cyc, v; };
+std::map<uint64_t, std::deque<ShVal>> g_shadow;   // dword -> recent values (newest last)
+const uint64_t SH_WINDOW = 20000;
+uint64_t g_nshared = 0;
+uint64_t sh_initial(uint64_t a) {
+  uint64_t v = 0;
+  if (g_live_dram && a >= g_live_base && a + 8 <= g_live_base + g_live_size) memcpy(&v, g_live_dram + (a - g_live_base), 8);
+  return v;
+}
+void sh_store(uint64_t pa, uint64_t data, uint8_t mask) {
+  uint64_t a = pa & ~7ull;
+  auto &q = g_shadow[a];
+  uint64_t cur = q.empty() ? sh_initial(a) : q.back().v;
+  if (q.empty()) q.push_back({0, cur});
+  for (int b = 0; b < 8; b++)
+    if (mask >> b & 1) cur = (cur & ~(0xffull << (8 * b))) | (data & (0xffull << (8 * b)));
+  q.push_back({cosim_cycle, cur});
+  while (q.size() > 2 && q[1].cyc + SH_WINDOW < cosim_cycle) q.pop_front();
+}
+// could a load of <size> bytes at pa have returned v?
+bool sh_load_ok(uint64_t pa, unsigned size, uint64_t v) {
+  uint64_t a = pa & ~7ull;
+  unsigned off = pa & 7;
+  auto it = g_shadow.find(a);
+  std::vector<uint64_t> cand;
+  if (it == g_shadow.end()) cand.push_back(sh_initial(a));
+  else {
+    // a value was readable until the store that replaced it: accept it if
+    // that store is recent (or it is still the current value)
+    auto &q = it->second;
+    for (size_t i = 0; i < q.size(); i++)
+      if (i + 1 == q.size() || q[i + 1].cyc + SH_WINDOW >= cosim_cycle) cand.push_back(q[i].v);
+  }
+  for (uint64_t d : cand) {
+    uint64_t x = size >= 8 ? d : (d >> (8 * off)) & ((1ull << (8 * size)) - 1);
+    uint64_t sx = size >= 8 ? x : (uint64_t)((int64_t)(x << (64 - 8 * size)) >> (64 - 8 * size));
+    uint64_t nb = size == 4 ? (x | 0xffffffff00000000ull) : x;     // NaN-boxed flw
+    if (v == x || v == sx || v == nb) return true;
+  }
+  return false;
+}
+
 bool is_csr(uint32_t insn) { return (insn & 0x7f) == 0x73 && ((insn >> 12) & 7) != 0 && ((insn >> 12) & 7) != 4; }
 unsigned csr_of(uint32_t insn) { return insn >> 20; }
 
@@ -147,6 +205,7 @@ bool step_noirq(uint32_t insn) {
   reg_t ret0 = s->minstret->read(), pc0 = s->pc;
   s->log_reg_write.clear();
   s->log_mem_write.clear();
+  s->log_mem_read.clear();
   g_mem->mmio_read = false;
   g->p->step(1);
   bool retired = s->minstret->read() != ret0;
@@ -228,6 +287,7 @@ bool check_trap_state(uint64_t epc, uint64_t cause, uint64_t tval, bool irq, cha
 bool cosim_init(const uint8_t *dram, uint64_t dram_base, uint64_t dram_size,
                 const uint8_t *brom, uint64_t brom_base, uint64_t brom_size, const char *isa,
                 const char *priv, int nharts) {
+  g_live_dram = dram; g_live_base = dram_base; g_live_size = dram_size;
   g_mem = new Mem;
   g_mem->dram_base = dram_base;
   g_mem->brom_base = brom_base;
@@ -301,6 +361,26 @@ bool cosim_commit(int hart, uint64_t pc, uint32_t insn, bool rvc, bool rd_en, bo
     if (type == 1) { s_wr = true; s_fp = true; s_rd = r; s_v = w.second.v[0]; }
   }
   bool k_wr = rd_en && (rd_fp || rd != 0);
+  // several harts: a plain load from shared data may see another order
+  if (g_harts.size() > 1 && k_wr && s_wr && rd_fp == s_fp && rd == s_rd && wdata != s_v &&
+      s->log_mem_read.size() == 1 && s->log_mem_write.empty()) {
+    reg_t va = std::get<0>(s->log_mem_read[0]);
+    unsigned sz = std::get<2>(s->log_mem_read[0]);
+    bool bare = s->prv == PRV_M || get_field(s->satp->read(), SATP64_MODE) == SATP_MODE_OFF;
+    if (bare && !sh_load_ok(va, sz, wdata) && getenv("KZ_SH_DEBUG")) {
+      auto it = g_shadow.find(va & ~7ull);
+      fprintf(stderr, "[cosim] shared load va=0x%llx size=%u at cycle %llu; history:", (unsigned long long)va, sz,
+              (unsigned long long)cosim_cycle);
+      if (it != g_shadow.end()) for (auto &e : it->second) fprintf(stderr, " (%llu: 0x%llx)", (unsigned long long)e.cyc, (unsigned long long)e.v);
+      fprintf(stderr, "\n");
+    }
+    if (bare && sh_load_ok(va, sz, wdata)) {
+      if (rd_fp) { freg_t f; f.v[0] = wdata; f.v[1] = ~(uint64_t)0; s->FPR.write(rd, f); }
+      else s->XPR.write(rd, wdata);
+      g_nshared++;
+      return true;
+    }
+  }
   if (k_wr != s_wr || (k_wr && (rd_fp != s_fp || rd != s_rd || wdata != s_v))) {
     snprintf(why, sizeof why, "0x%llx (0x%08x): kuzgun %s%c%d=0x%llx, spike %s%c%d=0x%llx",
              (unsigned long long)pc, insn, k_wr ? "" : "no write ", rd_fp ? 'f' : 'x', rd,
@@ -358,6 +438,7 @@ bool cosim_trap(int hart, uint64_t epc, int cause, bool irq, uint64_t tval) {
 bool cosim_store(int hart, uint64_t pa, uint64_t data, uint8_t mask) {
   char why[512];
   g = &g_harts[hart];
+  if (g_harts.size() > 1) sh_store(pa, data, mask);
   g->kst.push_back({pa, data, mask});
   if (g->kst.size() > 64) {
     snprintf(why, sizeof why, "kuzgun wrote memory (pa=0x%llx mask=0x%02x data=0x%016llx) with no matching "
@@ -370,6 +451,8 @@ bool cosim_store(int hart, uint64_t pa, uint64_t data, uint8_t mask) {
 }
 
 void cosim_report() {
+  if (g_harts.size() > 1)
+    fprintf(stderr, "[cosim] shared-memory loads that took another hart's order: %llu\n", (unsigned long long)g_nshared);
   for (size_t h = 0; h < g_harts.size(); h++) {
     g = &g_harts[h];
     std::string who = g_harts.size() > 1 ? " hart " + std::to_string(h) : "";

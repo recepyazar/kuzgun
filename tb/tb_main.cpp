@@ -334,6 +334,7 @@ int main(int argc, char **argv) {
   uint64_t cyc = 0;
   for (; cyc < max_cycles; cyc++) {
     g_cyc = cyc;
+    cosim_cycle = cyc;
     top->clk = 1; top->eval();
     if (top->dbg_st_valid && info.tohost && (top->dbg_st_addr & ~7ull) == (info.tohost & ~7ull)) {
       uint64_t v = top->dbg_st_data;
