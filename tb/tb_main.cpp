@@ -139,9 +139,12 @@ extern "C" void kz_cfg_harts(int n) {
   g_nharts = n; g_hart_done.assign(n, false); g_hart_cyc.assign(n, 0); g_hart_inst.assign(n, 0);
 }
 // test device write by a hart: a failure ends the run at once; a pass (or a
-// reset request) ends it when every hart has passed
+// reset request) ends it when every hart has passed, or at once with
+// +finish-any (an operating system powers off from one hart)
+static bool finish_any = false;
 extern "C" void kz_finish(int hart, int code, long long cycles, long long instret) {
   if ((code & 0xffff) == 0x3333) { finish_code = (code >> 16) ? (code >> 16) : 1; return; }
+  if (finish_any) { finish_code = 0; return; }
   if (hart >= 0 && hart < (int)g_hart_done.size() && !g_hart_done[hart]) {
     g_hart_done[hart] = true; g_hart_cyc[hart] = cycles; g_hart_inst[hart] = instret;
   }
@@ -200,8 +203,14 @@ extern "C" void kz_trace_commit(int hart, long long pc, int insn, int rvc, int r
   }
   fprintf(trace_fp, "\n");
 }
+// tohost of each hart's image (+elf-hart=): a write with bit 0 set ends that
+// hart's test (riscv-tests convention: 1 = pass, (n << 1) | 1 = fail n)
+static std::vector<uint64_t> g_hart_tohost;
 // a write of hart <hart> reaching its D$ / IO port (lock-step store checking)
 extern "C" void kz_trace_store(int hart, long long addr, long long data, char mask) {
+  if (g_hart_tohost.size() > 1 && hart < (int)g_hart_tohost.size() && g_hart_tohost[hart] &&
+      ((uint64_t)addr & ~7ull) == (g_hart_tohost[hart] & ~7ull) && (data & 1))
+    kz_finish(hart, (data >> 1) ? (int)(((data >> 1) << 16) | 0x3333) : 0x5555, 0, 0);
   if (cosim_on && finish_code < 0 && !cosim_store(hart, (uint64_t)addr, (uint64_t)data, (uint8_t)mask))
     finish_code = 99;
 }
@@ -278,6 +287,7 @@ int main(int argc, char **argv) {
     else if (a == "+uart-ts") uart_ts = true;
     else if (a == "+trace-cyc") trace_cyc = true;
     else if (a == "+cosim") cosim_on = true;
+    else if (a == "+finish-any") finish_any = true;
     else if (a.rfind("+load=", 0) == 0) loads.push_back(argv[i] + 6);
     else if (a.rfind("+cosim-isa=", 0) == 0) cosim_isa = argv[i] + 11;
     else if (a.rfind("+cov=", 0) == 0) cov_path = argv[i] + 5;
@@ -294,6 +304,7 @@ int main(int argc, char **argv) {
     ElfInfo hi = h == 0 ? info : load_elf(elf_harts[h]);
     if (!hi.ok) return 2;
     hart_entries.push_back(hi.entry);
+    g_hart_tohost.push_back(hi.tohost);
   }
   std::vector<uint8_t> dtb;
   if (dtb_path) {
@@ -336,7 +347,8 @@ int main(int argc, char **argv) {
     g_cyc = cyc;
     cosim_cycle = cyc;
     top->clk = 1; top->eval();
-    if (top->dbg_st_valid && info.tohost && (top->dbg_st_addr & ~7ull) == (info.tohost & ~7ull)) {
+    if (g_hart_tohost.size() <= 1 && top->dbg_st_valid && info.tohost &&
+        (top->dbg_st_addr & ~7ull) == (info.tohost & ~7ull)) {
       uint64_t v = top->dbg_st_data;
       if (v & 1) { rc = (int)(v >> 1); break; }
     }

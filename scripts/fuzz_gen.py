@@ -195,6 +195,7 @@ def main():
     seed = int(sys.argv[1])
     out = sys.argv[2]
     n = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
+    mh = len(sys.argv) > 4 and sys.argv[4] == "mh"    # several harts: own mtimecmp (0x2004000 + 8 * mhartid)
     R = random.Random(seed)
     mode = R.choice(["m", "s", "u"])
     vm = mode != "m" or R.random() < 0.3
@@ -207,6 +208,14 @@ def main():
     body = "\n".join(g.out)
     init_x = "\n".join(f"  li x{r}, {R.getrandbits(64) - (1 << 63)}" for r in REGS)
     init_f = "\n".join(f"  fmv.d.x f{r}, x{R.choice(REGS)}" for r in FREGS)
+    mtc_t0 = "\n  csrr  t1, mhartid\n  slli  t1, t1, 3\n  add   t0, t0, t1" if mh else ""
+    # timer handler: only t5 / t6 may be used (the body owns the other registers)
+    if mh:
+        mirq = ("\n  csrr  t5, mhartid\n  slli  t5, t5, 3\n  li    t6, 0x2004000\n  add   t5, t5, t6"
+                "\n  li    t6, 0x200bff8\n  ld    t6, 0(t6)\n  add   t6, t6, s11\n  sd    t6, 0(t5)")
+    else:
+        mirq = ("\n  li    t6, 0x200bff8\n  ld    t6, 0(t6)\n  add   t6, t6, s11"
+                "\n  li    t5, 0x2004000\n  sd    t6, 0(t5)")
     src = f"""# fuzz program, seed {seed}, mode {mode}, vm {int(vm)}, timer {tick}
   .section .text.init
   .globl rvtest_entry_point
@@ -222,7 +231,7 @@ rvtest_entry_point:
   la    tp, data
 {init_x}
 {init_f}
-  li    t0, 0x2004000
+  li    t0, 0x2004000{mtc_t0}
   li    t1, -1
   sd    t1, 0(t0)
   li    s11, {tick}
@@ -277,12 +286,7 @@ mtrap:
   addi  t6, t6, 2
 4:csrw  mepc, t6
   mret
-m_irq:
-  li    t6, 0x200bff8
-  ld    t6, 0(t6)
-  add   t6, t6, s11
-  li    t5, 0x2004000
-  sd    t6, 0(t5)
+m_irq:{mirq}
   mret
 
   .data
