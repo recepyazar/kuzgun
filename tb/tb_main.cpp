@@ -372,7 +372,9 @@ int main(int argc, char **argv) {
   if (!quiet) {
     printf("[kuzgun] cycles=%llu instret=%llu IPC=%.3f\n", (unsigned long long)cycles,
            (unsigned long long)inst, cycles ? (double)inst / cycles : 0.0);
-    if (g_nharts > 1) {
+    bool any_done = false;
+    for (bool d : g_hart_done) any_done |= d;
+    if (g_nharts > 1 && any_done) {
       // per hart, counted until it reported to the test device; the other
       // statistics below are hart 0 (branches) or summed over all harts
       uint64_t si = 0, mc = 0;
@@ -390,7 +392,7 @@ int main(int argc, char **argv) {
            inst ? 1000.0 * brm / inst : 0.0);
     printf("[kuzgun] indirect/ret=%llu mispredicts=%llu decode-redirects=%llu\n",
            (unsigned long long)jr, (unsigned long long)jrm, (unsigned long long)top->perf_dec_redirect);
-    {
+    if (g_nharts == 1) {   // (the RAS counters are summed over harts, jr / jrm are hart 0's)
       uint64_t rt = st[51], rtm = st[52], ij = jr - rt, ijm = jrm - rtm;   // ST_RET, ST_RET_MISP
       printf("[kuzgun]   returns (RAS)=%llu mispredicts=%llu accuracy=%.3f%% | other indirect (ITTAGE / BTB)=%llu mispredicts=%llu accuracy=%.3f%%\n",
              (unsigned long long)rt, (unsigned long long)rtm, rt ? 100.0 * (rt - rtm) / rt : 100.0,
