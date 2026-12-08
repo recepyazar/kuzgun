@@ -116,7 +116,8 @@ module kz_soc
       .dbg_st_valid(st_v[h]), .dbg_st_addr(st_a[h]), .dbg_st_data(st_d[h]), .dbg_st_mask(st_m[h]),
       .wfi_wait(wfi_wait[h]), .perf(perf[h])
     );
-    always_ff @(posedge clk) if (rst_n && st_v[h]) kz_trace_store(h, 64'(st_a[h]), st_d[h], st_m[h]);
+    // (an LR / SC / AMO ownership request is a store with no bytes: not traced)
+    always_ff @(posedge clk) if (rst_n && st_v[h] && st_m[h] != '0) kz_trace_store(h, 64'(st_a[h]), st_d[h], st_m[h]);
   end
   assign dbg_st_valid      = st_v[0];
   assign dbg_st_addr       = st_a[0];

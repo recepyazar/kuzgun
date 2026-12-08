@@ -74,7 +74,7 @@ Mem *g_mem = nullptr;
 // address, dword + byte mask; AMO / SC write before they commit) are matched
 // in order: page offset, byte lanes and data must agree.
 struct SpSt { uint64_t va, data; unsigned size; uint64_t pc; uint32_t insn; };
-struct KzSt { uint64_t pa, data; uint8_t mask; };
+struct KzSt { uint64_t pa, data; uint8_t mask; uint64_t prev = 0; };   // prev: the dword before (several harts)
 // recent Kuzgun events, printed on a mismatch
 struct Ev { bool trap; uint64_t pc; uint32_t insn; bool rd_en, rd_fp; int rd; uint64_t v; int priv; };
 
@@ -114,15 +114,17 @@ uint64_t sh_initial(uint64_t a) {
   if (g_live_dram && a >= g_live_base && a + 8 <= g_live_base + g_live_size) memcpy(&v, g_live_dram + (a - g_live_base), 8);
   return v;
 }
-void sh_store(uint64_t pa, uint64_t data, uint8_t mask) {
+uint64_t sh_store(uint64_t pa, uint64_t data, uint8_t mask) {   // returns the dword before the store
   uint64_t a = pa & ~7ull;
   auto &q = g_shadow[a];
   uint64_t cur = q.empty() ? sh_initial(a) : q.back().v;
+  uint64_t before = cur;
   if (q.empty()) q.push_back({0, cur});
   for (int b = 0; b < 8; b++)
     if (mask >> b & 1) cur = (cur & ~(0xffull << (8 * b))) | (data & (0xffull << (8 * b)));
   q.push_back({cosim_cycle, cur});
   while (q.size() > 2 && q[1].cyc + SH_WINDOW < cosim_cycle) q.pop_front();
+  return before;
 }
 // could a load of <size> bytes at pa have returned v?
 bool sh_load_ok(uint64_t pa, unsigned size, uint64_t v) {
@@ -282,6 +284,66 @@ bool check_trap_state(uint64_t epc, uint64_t cause, uint64_t tval, bool irq, cha
   return true;
 }
 
+// Several harts: an AMO / SC may legally see another order than Spike's
+// sequential model.  Called after Spike stepped the instruction; returns true
+// if it reconciled Spike with Kuzgun (registers, memory, pending store),
+// false if there was nothing to do.  An AMO's old value must be one the
+// dword held recently (shadow memory); its store data come from Kuzgun's own
+// store (already in the store queue: AMOs write before they commit).  An SC
+// that succeeded on one side and failed on the other is made to match
+// Kuzgun (reservations legally differ).
+struct AtomPre { bool v = false; uint64_t addr = 0, rs2 = 0, mem = 0; unsigned size = 0; };
+AtomPre atom_pre(uint32_t insn) {
+  AtomPre a;
+  if ((insn & 0x7f) != 0x2f || g_harts.size() < 2) return a;
+  unsigned f5 = insn >> 27, w = (insn >> 12) & 7;
+  if (f5 == 2 || (w != 2 && w != 3)) return a;            // LR: a load
+  state_t *s = g->p->get_state();
+  bool bare = s->prv == PRV_M || get_field(s->satp->read(), SATP64_MODE) == SATP_MODE_OFF;
+  if (!bare) return a;
+  a.addr = s->XPR[(insn >> 15) & 31]; a.rs2 = s->XPR[(insn >> 20) & 31]; a.size = w == 3 ? 8 : 4;
+  char *h = g_mem->addr_to_mem(a.addr);
+  if (!h) return a;
+  memcpy(&a.mem, h, a.size);
+  a.v = true;
+  return a;
+}
+bool atom_fix(const AtomPre &a, uint32_t insn, bool rd_en, int rd, uint64_t wdata, bool *bad) {
+  *bad = false;
+  if (!a.v || !rd_en || rd == 0) return false;
+  state_t *s = g->p->get_state();
+  char *h = g_mem->addr_to_mem(a.addr);
+  uint64_t sv = s->XPR[rd];
+  auto sext = [&](uint64_t v) { return a.size == 4 ? (uint64_t)(int64_t)(int32_t)v : v; };
+  unsigned f5 = insn >> 27;
+  if (f5 == 3) {                                         // SC
+    bool sok = sv == 0, kok = wdata == 0;
+    if (sok == kok) return false;
+    if (sok) {                                           // undo Spike's store
+      memcpy(h, &a.mem, a.size);
+      if (!g->sst.empty()) g->sst.pop_back();
+    } else {                                             // do it on Spike
+      memcpy(h, &a.rs2, a.size);
+      g->sst.push_back({a.addr, a.rs2 & (a.size == 4 ? 0xffffffffull : ~0ull), a.size, s->pc, insn});
+    }
+    s->XPR.write(rd, wdata);
+    return true;
+  }
+  // AMO: atomic, so Kuzgun's old value must be exactly what memory held
+  // right before Kuzgun's own store of this AMO
+  size_t i = g->sst.size() - 1;                          // this AMO's store on both sides
+  if (g->sst.empty() || g->kst.size() <= i) { *bad = true; return false; }
+  const KzSt &k = g->kst[i];
+  uint64_t was = sext((k.prev >> (8 * (a.addr & 7))) & (a.size == 4 ? 0xffffffffull : ~0ull));
+  if (was != wdata) { *bad = true; return false; }
+  if (sext(sv) == wdata) return false;
+  uint64_t nv = (k.data >> (8 * (a.addr & 7))) & (a.size == 4 ? 0xffffffffull : ~0ull);
+  g->sst.back().data = nv;
+  memcpy(h, &nv, a.size);
+  s->XPR.write(rd, wdata);
+  return true;
+}
+
 }  // namespace
 
 bool cosim_init(const uint8_t *dram, uint64_t dram_base, uint64_t dram_size,
@@ -327,9 +389,22 @@ bool cosim_commit(int hart, uint64_t pc, uint32_t insn, bool rvc, bool rd_en, bo
     snprintf(why, sizeof why, "privilege at 0x%llx: kuzgun %d, spike %d", (unsigned long long)pc, priv, (int)s->prv);
     dump(why); return false;
   }
+  AtomPre ap = atom_pre(insn);
   if (!step_noirq(insn)) {
     snprintf(why, sizeof why, "kuzgun retired 0x%llx (0x%08x), spike took a trap", (unsigned long long)pc, insn);
     dump(why); return false;
+  }
+  bool abad = false;
+  bool afix = atom_fix(ap, insn, rd_en, rd, wdata, &abad);
+  if (abad) {
+    snprintf(why, sizeof why, "0x%llx (0x%08x): kuzgun's atomic old value 0x%llx was not held by 0x%llx recently",
+             (unsigned long long)pc, insn, (unsigned long long)wdata, (unsigned long long)ap.addr);
+    dump(why); return false;
+  }
+  if (afix) {
+    g_nshared++;
+    if (!match_stores(why, sizeof why)) { dump(why); return false; }
+    return true;
   }
   bool csr = is_csr(insn);
   // values defined by Kuzgun
@@ -438,8 +513,8 @@ bool cosim_trap(int hart, uint64_t epc, int cause, bool irq, uint64_t tval) {
 bool cosim_store(int hart, uint64_t pa, uint64_t data, uint8_t mask) {
   char why[512];
   g = &g_harts[hart];
-  if (g_harts.size() > 1) sh_store(pa, data, mask);
-  g->kst.push_back({pa, data, mask});
+  uint64_t prev = g_harts.size() > 1 ? sh_store(pa, data, mask) : 0;
+  g->kst.push_back({pa, data, mask, prev});
   if (g->kst.size() > 64) {
     snprintf(why, sizeof why, "kuzgun wrote memory (pa=0x%llx mask=0x%02x data=0x%016llx) with no matching "
              "store on spike", (unsigned long long)g->kst.front().pa, g->kst.front().mask,
