@@ -103,6 +103,11 @@ module kz_dcache
   input  logic         st_urgent,     // the STQ is filling up (or an op waits for it to drain)
   output logic         st_done,
   output logic         st_done_m,    // st_done for an M-stage SC / AMO write (st.m_op)
+  input  logic         lk_clr,       // COH: release the AMO / SC line lock
+  output logic         lost_v,       // COH: a line lost T (probe) ...
+  output logic [49:0]  lost_line,
+  output logic         lost2_v,      // ... or was evicted (LR reservations)
+  output logic [49:0]  lost2_line,
   // prefetch port
   input  logic         pf_req,
   input  logic [49:0]  pf_line,
@@ -303,7 +308,19 @@ module kz_dcache
   coh_c_t         pc_q;                  // ProbeAck(Data) waiting for the C channel
   logic           pb_busy;
   assign pb_busy = COH && (pb_st != P_IDLE || pc_q.valid);
-  assign coh_b_rdy = COH && pb_st == P_IDLE && !pc_q.valid;
+  // AMO / SC line lock: set by the ownership request (a mask-0 store with
+  // st.lock, done once the line is T), held until the real write or lk_clr;
+  // a probe to that line waits meanwhile (the AMO needs no message to finish)
+  // An LR's lock (st.data[0] = 1) is timed: it holds the line for at most
+  // LK_LR cycles so that the SC of a short LR/SC loop succeeds (forward
+  // progress; two harts would otherwise keep taking the line from each other)
+  localparam int LK_LR = 64;
+  logic          lk_v;
+  line_t         lk_line;
+  logic [WW-1:0] lk_way;
+  logic          lk_t;                 // timed (LR)
+  logic [6:0]    lk_cnt;
+  assign coh_b_rdy = COH && pb_st == P_IDLE && !pc_q.valid && !(lk_v && coh_b.line == lk_line);
 
   // ---------------------------------------------------------------- operation in the response stage
   typedef enum logic [3:0] { R_NONE, R_LDR, R_LDM, R_PTW, R_ST, R_PF, R_VICT, R_FL, R_PRB } rop_e;
@@ -340,6 +357,7 @@ module kz_dcache
     b = 1'b0;
     for (int i = 0; i < NM; i++)
       if (m_st[i] != M_FREE && m_op[i] == A_BTOT && !m_lost[i] && set_of(m_line[i]) == st && m_way[i] == w) b = 1'b1;
+    if (lk_v && set_of(lk_line) == st && lk_way == w) b = 1'b1;     // the locked AMO / SC line
     return b;
   endfunction
 
@@ -418,7 +436,11 @@ module kz_dcache
   logic          pf_can;               // prefetch presence check possible
   logic          st_mw, pf_mw;     // store / prefetch line already has an MSHR
   logic [MW-1:0] st_mwi, pf_mwi;
-  assign st_can_w = st.valid && !st_blocked && st_wc;
+  // (COH: a lock is not granted while a probe for that line waits: an LR
+  // spin loop would otherwise re-lock the line forever)
+  logic st_lk_hold;
+  assign st_lk_hold = COH && st.lock && coh_b.valid && coh_b.line == st_l && !(lk_v && lk_line == st_l);
+  assign st_can_w = st.valid && !st_blocked && st_wc && !st_lk_hold;
   assign st_can_t = st.valid && !st_blocked && r2_op != R_ST && !st_mw && !st_wc;
   always_comb begin
     st_mw = mshr_match(st_l, st_mwi);
@@ -652,6 +674,8 @@ module kz_dcache
       end
       b_head <= '0; b_tail <= '0; b_cnt <= '0; b_un <= '0;
       pb_st <= P_IDLE; pb_line <= '0; pb_ton <= 1'b0; pb_way <= '0; pc_q <= '0; e_q <= '0;
+      lk_v <= 1'b0; lk_line <= '0; lk_way <= '0; lk_t <= 1'b0; lk_cnt <= '0;
+      lost_v <= 1'b0; lost_line <= '0; lost2_v <= 1'b0; lost2_line <= '0;
       f_st <= F_IDLE; fl_idx <= '0;
       r_op <= R_NONE; r_set <= '0; r_dw <= '0; r_line <= '0; r_m <= '0; r_way <= '0; r_bump <= 1'b0;
       r2_op <= R_NONE; r2_set <= '0; r2_line <= '0;
@@ -717,6 +741,8 @@ module kz_dcache
         m_st[up_m] <= M_FREE;
       end
       if (COH && e_q.valid && coh_e_rdy && !(op == O_IN || op == O_IN2) && !(up_v && in_ok)) e_q.valid <= 1'b0;
+      lost2_v <= COH && r_op == R_VICT;
+      lost2_line <= {t_q[r_way*TAGW +: TAGW], r_set};
       if (r_op == R_VICT) begin      // victim data is on the SRAM outputs now
         b_line[bt] <= {t_q[r_way*TAGW +: TAGW], r_set};
         b_data[bt] <= d_q[r_way];
@@ -744,9 +770,22 @@ module kz_dcache
       endcase
 
       // ---- store write
-      if (st_wr) begin
+      if (st_wr && (!COH || st.mask != '0)) begin     // (an ownership request writes nothing)
         dirty[set_of(st_l)][st_way] <= 1'b1;
         pfb[set_of(st_l)][st_way]   <= 1'b0;
+      end
+      if (COH) begin
+        if (lk_clr || (st_wr && st.m_op && st.mask != '0) || (lk_v && lk_t && lk_cnt == 0)) lk_v <= 1'b0;
+        if (lk_v && lk_t && lk_cnt != 0) lk_cnt <= lk_cnt - 1'b1;
+        if (st_wr && st.lock) begin
+          if (lk_v && lk_line == st_l) begin
+            // already locked by this hart's LR: an SC / AMO keeps it until its
+            // write; a repeated LR does not restart the timer
+            if (!st.data[0]) lk_t <= 1'b0;
+          end else begin
+            lk_v <= 1'b1; lk_line <= st_l; lk_way <= st_way; lk_t <= st.data[0]; lk_cnt <= 7'(LK_LR);
+          end
+        end
       end
 
       // ---- way cache: learn from hits, forget on installs into the set
@@ -866,6 +905,8 @@ module kz_dcache
           end
           default: pb_st <= P_IDLE;
         endcase
+        lost_v <= pdone && phit;
+        lost_line <= pb_line;
         if (pdone) begin
           logic [MW-1:0] mi;
           pc_q <= pa;

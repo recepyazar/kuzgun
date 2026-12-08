@@ -1054,6 +1054,7 @@ package kz_pkg;
     logic [63:0] data;
     logic [7:0]  mask;
     logic        m_op;     // the M-stage SC / AMO write (not a store-queue drain)
+    logic        lock;     // COH: ownership request (mask 0) that locks the line (AMO / SC)
   } dc_st_req_t;
 
   // What commit needs of a uop (the ROB keeps only this, not the whole uop_t):

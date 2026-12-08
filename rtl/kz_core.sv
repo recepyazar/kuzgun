@@ -371,6 +371,8 @@ module kz_core
   logic        lsu_r_valid;
   uop_t        lsu_r_uop;
   logic        dc_st_done, dc_st_done_m;
+  logic        dc_lk_clr, dc_lost_v, dc_lost2_v;
+  logic [49:0] dc_lost_line, dc_lost2_line;
   // D$ load read / response / wait interface
   logic        dc_rq_r_v, dc_rq_r_gnt, dc_rq_m_v, dc_rq_m_gnt;
   logic [11:3] dc_rq_r_idx, dc_rq_m_idx;
@@ -407,6 +409,7 @@ module kz_core
     .dc_fill_v, .dc_fill_id, .dc_fill_data,
     .dc_pf_req, .dc_pf_line, .dc_pf_gnt,
     .dc_st(dc_st), .dc_st_done, .dc_st_done_m,
+    .dc_lk_clr, .dc_lost_v, .dc_lost_line, .dc_lost2_v, .dc_lost2_line,
     .io_req, .io_rsp,
     .wb(wbb[WB_MEM]), .ldw_valid, .ldw_tag, .cmpl_a(cmpl[INT_PORTS + 2]), .cmpl_m(cmpl[INT_PORTS + 3]),
     .st_commit, .clear_resv, .hd_commit(commit_cnt != 0), .stq_empty, .head_locked,
@@ -433,6 +436,7 @@ module kz_core
     .ptw_req(ptw_m_req), .ptw_addr(ptw_m_addr[55:0]), .ptw_gnt(ptw_m_gnt), .ptw_rvalid(ptw_m_rvalid),
     .ptw_rdata(ptw_m_rdata),
     .st(dc_st), .st_urgent(dc_st_urgent), .st_done(dc_st_done), .st_done_m(dc_st_done_m),
+    .lk_clr(dc_lk_clr), .lost_v(dc_lost_v), .lost_line(dc_lost_line), .lost2_v(dc_lost2_v), .lost2_line(dc_lost2_line),
     .flush_req(dc_flush_req), .flush_done(dc_flush_done),
     .mem_req(dc_req), .mem_rsp(dc_rsp),
     .coh_a(dc_a), .coh_a_rdy(dc_a_rdy), .coh_b(dc_b), .coh_b_rdy(dc_b_rdy), .coh_c(dc_c), .coh_c_rdy(dc_c_rdy),
