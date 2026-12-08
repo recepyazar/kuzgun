@@ -22,6 +22,9 @@ edilir.
 - **Bellek hiyerarşisi**: prefetcher'lı, non-blocking L1 I$ / D$ ve paylaşımlı
   bir L2; her cache ve tahminci dizisi senkron bir SRAM sarmalayıcısı
   (wrapper) üzerinde.
+- **Çok çekirdek**: tutarlı önbellekli 2–4 çekirdek (MESI L1'ler, dizinli
+  kapsayıcı L2, atomikler), iki hart'ta SMP Linux; bkz.
+  [Çok çekirdek](multicore.md).
 - **Yapılandırılabilir**: her yapı, tahminci ve ISA eklentisi (M, A, F, D, C,
   Zba, Zbb, Zbs, S/U modları) bir derleme ayarıdır (knob); bkz.
   [Yapılandırma](configuration.md).

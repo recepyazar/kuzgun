@@ -22,7 +22,9 @@ module kz_core_asic
 );
   kz_core u_core (
     .clk, .rst_n, .mem_cfg, .ic_req, .ic_rsp, .dc_req, .dc_rsp, .io_req, .io_rsp,
-    .mtip, .msip, .meip, .seip, .mtime,
+    .mtip, .msip, .meip, .seip, .mtime, .hartid('0),
+    .dc_a(), .dc_a_rdy(1'b0), .dc_b('0), .dc_b_rdy(), .dc_c(), .dc_c_rdy(1'b0), .dc_d('0), .dc_d_rdy(),
+    .dc_e(), .dc_e_rdy(1'b0),
     .dbg_st_valid(), .dbg_st_addr(), .dbg_st_data(), .dbg_st_mask(), .wfi_wait(), .perf()
   );
 endmodule

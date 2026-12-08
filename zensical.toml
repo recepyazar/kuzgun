@@ -16,6 +16,7 @@ nav = [
     { "Pipeline" = "PIPELINE.md" },
     { "An instruction's journey" = "walkthrough.md" },
     { "Configuration" = "configuration.md" },
+    { "Multicore" = "multicore.md" },
   ] },
   { "Verification" = "VERIFICATION.md" },
   { "Results" = "results.md" },

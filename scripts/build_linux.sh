@@ -3,6 +3,8 @@
 #   Linux (tinyconfig + sw/linux/kuzgun_kernel.config, initramfs with /init)
 #   OpenSBI generic fw_payload at 0x80000000 with the kernel as payload
 # usage: scripts/build_linux.sh <linux src> <opensbi src> <work dir>
+# env:   SMP=1: SMP kernel (sw/linux/kuzgun_kernel_smp.config on top), for the
+#        multi-hart SoC (run with +dtb=sw/linux/kuzgun_smp2.dtb on NUM_HARTS = 2)
 # output: <work dir>/fw_payload.elf  (run with +dtb=sw/linux/kuzgun.dtb)
 set -e
 LINUX=${1:?linux source}
@@ -22,6 +24,7 @@ dir /sys 755 0 0
 file /init $WORK/init 755 0 0
 EOF
 dtc -I dts -O dtb -o "$L/kuzgun.dtb" "$L/kuzgun.dts"
+dtc -I dts -O dtb -o "$L/kuzgun_smp2.dtb" "$L/kuzgun_smp2.dts"
 
 # kernel: apply local backports (idempotent)
 for p in "$L"/patches/*.patch; do
@@ -35,6 +38,7 @@ done
 KB=$WORK/build-linux
 sed "s#^CONFIG_INITRAMFS_SOURCE=.*#CONFIG_INITRAMFS_SOURCE=\"$WORK/initramfs.list\"#" \
   "$L/kuzgun_kernel.config" > "$WORK/kernel.fragment"
+if [ "${SMP:-0}" = 1 ]; then cat "$L/kuzgun_kernel_smp.config" >> "$WORK/kernel.fragment"; fi
 make -C "$LINUX" ARCH=riscv LLVM=1 O="$KB" tinyconfig
 "$LINUX/scripts/kconfig/merge_config.sh" -m -O "$KB" "$KB/.config" "$WORK/kernel.fragment"
 make -C "$LINUX" ARCH=riscv LLVM=1 O="$KB" olddefconfig

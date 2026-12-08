@@ -1,5 +1,6 @@
 // Kuzgun Verilator testbench: ELF loader, DRAM model, tohost handling,
 // commit trace (Spike-compatible subset) and performance report.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -31,6 +32,21 @@ static inline bool in_dram(uint64_t a) { return a >= DRAM_BASE && a < DRAM_BASE 
 //   auipc t0,0 ; addi a1,t0,32 ; csrr a0,mhartid ; ld t0,24(t0) ; jr t0 ; .dword entry ; dtb @0x1020
 static const uint64_t BROM_BASE = 0x1000;
 static std::vector<uint8_t> brom(0x10000, 0);
+// boot ROM for one image per hart (+elf-hart=): jump to the entry of image
+// mhartid (table at +64), a1 = dtb at +128
+static void brom_init_harts(const std::vector<uint64_t> &entries, const std::vector<uint8_t> &dtb) {
+  uint32_t code[8] = {0x00000297,    // auipc t0, 0
+                      0xf1402573,    // csrr  a0, mhartid
+                      0x00351313,    // slli  t1, a0, 3
+                      0x00530333,    // add   t1, t1, t0
+                      0x04033303,    // ld    t1, 64(t1)
+                      0x08028593,    // addi  a1, t0, 128
+                      0x00030067,    // jr    t1
+                      0};
+  memcpy(&brom[0], code, sizeof(code));
+  for (size_t h = 0; h < entries.size() && h < 8; h++) memcpy(&brom[64 + 8 * h], &entries[h], 8);
+  if (!dtb.empty() && dtb.size() < brom.size() - 128) memcpy(&brom[128], dtb.data(), dtb.size());
+}
 static void brom_init(uint64_t entry, const std::vector<uint8_t> &dtb) {
   uint32_t code[6] = {0x00000297, 0x02028593, 0xf1402573, 0x0182b283, 0x00028067, 0};
   memcpy(&brom[0], code, sizeof(code));
@@ -115,10 +131,25 @@ static void print_mem_stats(uint64_t inst, uint64_t cycles) {
          (unsigned long long)st[PF_USEFUL], pct(st[PF_USEFUL], st[PF_ISSUE]), (unsigned long long)st[PF_LATE]);
 }
 
-extern "C" void kz_finish(int code) {
-  if ((code & 0xffff) == 0x5555) finish_code = 0;
-  else if ((code & 0xffff) == 0x3333) finish_code = (code >> 16) ? (code >> 16) : 1;
-  else finish_code = 0;   // reset request: treat as end of run
+// harts of this build (reported by kz_soc through kz_cfg_harts)
+static int g_nharts = 1;
+static std::vector<bool> g_hart_done;
+static std::vector<uint64_t> g_hart_cyc, g_hart_inst;   // counters when the hart reported
+extern "C" void kz_cfg_harts(int n) {
+  g_nharts = n; g_hart_done.assign(n, false); g_hart_cyc.assign(n, 0); g_hart_inst.assign(n, 0);
+}
+// test device write by a hart: a failure ends the run at once; a pass (or a
+// reset request) ends it when every hart has passed, or at once with
+// +finish-any (an operating system powers off from one hart)
+static bool finish_any = false;
+extern "C" void kz_finish(int hart, int code, long long cycles, long long instret) {
+  if ((code & 0xffff) == 0x3333) { finish_code = (code >> 16) ? (code >> 16) : 1; return; }
+  if (finish_any) { finish_code = 0; return; }
+  if (hart >= 0 && hart < (int)g_hart_done.size() && !g_hart_done[hart]) {
+    g_hart_done[hart] = true; g_hart_cyc[hart] = cycles; g_hart_inst[hart] = instret;
+  }
+  for (bool d : g_hart_done) if (!d) return;
+  finish_code = 0;
 }
 static uint64_t g_cyc = 0;          // current cycle (for +uart-ts / +trace-cyc)
 static bool cosim_on = false;       // +cosim: lock-step comparison against Spike
@@ -155,28 +186,39 @@ extern "C" void kz_uart_putc(char c) {
   uart_bol = (c == '\n');
 }
 
-extern "C" void kz_trace_commit(long long pc, int insn, int rvc, int rd_en, int rd_fp, int rd,
+extern "C" void kz_trace_commit(int hart, long long pc, int insn, int rvc, int rd_en, int rd_fp, int rd,
                                 long long wdata, int priv) {
   if (cosim_on && finish_code < 0 &&
-      !cosim_commit((uint64_t)pc, (uint32_t)insn, rvc, rd_en, rd_fp, rd, (uint64_t)wdata, priv))
+      !cosim_commit(hart, (uint64_t)pc, (uint32_t)insn, rvc, rd_en, rd_fp, rd, (uint64_t)wdata, priv))
     finish_code = 99;
   if (!trace_fp) return;
   if (trace_cyc) fprintf(trace_fp, "[%llu] ", (unsigned long long)g_cyc);
   if (rvc)
-    fprintf(trace_fp, "core   0: %d 0x%016llx (0x%04x)", priv, (unsigned long long)pc, insn & 0xffff);
+    fprintf(trace_fp, "core %3d: %d 0x%016llx (0x%04x)", hart, priv, (unsigned long long)pc, insn & 0xffff);
   else
-    fprintf(trace_fp, "core   0: %d 0x%016llx (0x%08x)", priv, (unsigned long long)pc, (unsigned)insn);
+    fprintf(trace_fp, "core %3d: %d 0x%016llx (0x%08x)", hart, priv, (unsigned long long)pc, (unsigned)insn);
   if (rd_en) {
     if (rd_fp) fprintf(trace_fp, " f%-2d 0x%016llx", rd, (unsigned long long)wdata);
     else       fprintf(trace_fp, " x%-2d 0x%016llx", rd, (unsigned long long)wdata);
   }
   fprintf(trace_fp, "\n");
 }
-extern "C" void kz_trace_trap(long long epc, int cause, int irq, long long tval) {
-  if (cosim_on && finish_code < 0 && !cosim_trap((uint64_t)epc, cause, irq, (uint64_t)tval))
+// tohost of each hart's image (+elf-hart=): a write with bit 0 set ends that
+// hart's test (riscv-tests convention: 1 = pass, (n << 1) | 1 = fail n)
+static std::vector<uint64_t> g_hart_tohost;
+// a write of hart <hart> reaching its D$ / IO port (lock-step store checking)
+extern "C" void kz_trace_store(int hart, long long addr, long long data, char mask) {
+  if (g_hart_tohost.size() > 1 && hart < (int)g_hart_tohost.size() && g_hart_tohost[hart] &&
+      ((uint64_t)addr & ~7ull) == (g_hart_tohost[hart] & ~7ull) && (data & 1))
+    kz_finish(hart, (data >> 1) ? (int)(((data >> 1) << 16) | 0x3333) : 0x5555, 0, 0);
+  if (cosim_on && finish_code < 0 && !cosim_store(hart, (uint64_t)addr, (uint64_t)data, (uint8_t)mask))
+    finish_code = 99;
+}
+extern "C" void kz_trace_trap(int hart, long long epc, int cause, int irq, long long tval) {
+  if (cosim_on && finish_code < 0 && !cosim_trap(hart, (uint64_t)epc, cause, irq, (uint64_t)tval))
     finish_code = 99;
   if (!trace_fp) return;
-  fprintf(trace_fp, "core   0: exception %s%d epc 0x%016llx tval 0x%016llx\n", irq ? "irq " : "", cause,
+  fprintf(trace_fp, "core %3d: exception %s%d epc 0x%016llx tval 0x%016llx\n", hart, irq ? "irq " : "", cause,
           (unsigned long long)epc, (unsigned long long)tval);
 }
 
@@ -223,6 +265,7 @@ static ElfInfo load_elf(const char *path) {
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   const char *elf = nullptr;
+  std::vector<const char *> elf_harts;   // +elf-hart=<file>, once per hart (one image each)
   const char *trace = nullptr;
   const char *dtb_path = nullptr;
   std::vector<std::string> loads;            // +load=<file>@<addr>: raw file into DRAM (e.g. an initrd)
@@ -234,6 +277,7 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a.rfind("+elf=", 0) == 0) elf = argv[i] + 5;
+    else if (a.rfind("+elf-hart=", 0) == 0) elf_harts.push_back(argv[i] + 10);   // image of hart 0, 1, ...
     else if (a.rfind("+trace=", 0) == 0) trace = argv[i] + 7;
     else if (a.rfind("+dtb=", 0) == 0) dtb_path = argv[i] + 5;
     else if (a.rfind("+max-cycles=", 0) == 0) max_cycles = strtoull(argv[i] + 12, nullptr, 0);
@@ -243,16 +287,25 @@ int main(int argc, char **argv) {
     else if (a == "+uart-ts") uart_ts = true;
     else if (a == "+trace-cyc") trace_cyc = true;
     else if (a == "+cosim") cosim_on = true;
+    else if (a == "+finish-any") finish_any = true;
     else if (a.rfind("+load=", 0) == 0) loads.push_back(argv[i] + 6);
     else if (a.rfind("+cosim-isa=", 0) == 0) cosim_isa = argv[i] + 11;
     else if (a.rfind("+cov=", 0) == 0) cov_path = argv[i] + 5;
     else if (a.rfind("+progress=", 0) == 0) progress = strtoull(argv[i] + 10, nullptr, 0);
   }
   if (uart_rx) fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
+  if (!elf && !elf_harts.empty()) elf = elf_harts[0];
   if (!elf) { fprintf(stderr, "usage: %s +elf=<file> [+trace=<file>] [+max-cycles=N]\n", argv[0]); return 2; }
   dram.assign(DRAM_SIZE, 0);
   ElfInfo info = load_elf(elf);
   if (!info.ok) return 2;
+  std::vector<uint64_t> hart_entries;
+  for (size_t h = 0; h < elf_harts.size(); h++) {
+    ElfInfo hi = h == 0 ? info : load_elf(elf_harts[h]);
+    if (!hi.ok) return 2;
+    hart_entries.push_back(hi.entry);
+    g_hart_tohost.push_back(hi.tohost);
+  }
   std::vector<uint8_t> dtb;
   if (dtb_path) {
     std::ifstream df(dtb_path, std::ios::binary);
@@ -270,7 +323,8 @@ int main(int argc, char **argv) {
     }
     memcpy(&dram[addr - DRAM_BASE], d.data(), d.size());
   }
-  brom_init(info.entry, dtb);
+  if (hart_entries.empty()) brom_init(info.entry, dtb);
+  else brom_init_harts(hart_entries, dtb);
   if (trace) trace_fp = fopen(trace, "w");
 
   auto *top = new Vkz_soc;
@@ -279,7 +333,8 @@ int main(int argc, char **argv) {
   if (cosim_on) {
     std::string isa = cosim_isa ? cosim_isa : g_isa;
     fprintf(stderr, "[cosim] Spike ISA %s, privilege %s\n", isa.c_str(), g_priv.c_str());
-    cosim_init(dram.data(), DRAM_BASE, DRAM_SIZE, brom.data(), BROM_BASE, brom.size(), isa.c_str(), g_priv.c_str());
+    cosim_init(dram.data(), DRAM_BASE, DRAM_SIZE, brom.data(), BROM_BASE, brom.size(), isa.c_str(), g_priv.c_str(),
+               g_nharts);
   }
   // hold reset for 4096 cycles: the branch predictor initialises its SRAM
   // arrays (one row per cycle) while reset is asserted
@@ -290,11 +345,10 @@ int main(int argc, char **argv) {
   uint64_t cyc = 0;
   for (; cyc < max_cycles; cyc++) {
     g_cyc = cyc;
+    cosim_cycle = cyc;
     top->clk = 1; top->eval();
-    if (cosim_on && top->dbg_st_valid && finish_code < 0 &&
-        !cosim_store(top->dbg_st_addr, top->dbg_st_data, top->dbg_st_mask))
-      finish_code = 99;
-    if (top->dbg_st_valid && info.tohost && (top->dbg_st_addr & ~7ull) == (info.tohost & ~7ull)) {
+    if (g_hart_tohost.size() <= 1 && top->dbg_st_valid && info.tohost &&
+        (top->dbg_st_addr & ~7ull) == (info.tohost & ~7ull)) {
       uint64_t v = top->dbg_st_data;
       if (v & 1) { rc = (int)(v >> 1); break; }
     }
@@ -318,12 +372,27 @@ int main(int argc, char **argv) {
   if (!quiet) {
     printf("[kuzgun] cycles=%llu instret=%llu IPC=%.3f\n", (unsigned long long)cycles,
            (unsigned long long)inst, cycles ? (double)inst / cycles : 0.0);
+    bool any_done = false;
+    for (bool d : g_hart_done) any_done |= d;
+    if (g_nharts > 1 && any_done) {
+      // per hart, counted until it reported to the test device; the other
+      // statistics below are hart 0 (branches) or summed over all harts
+      uint64_t si = 0, mc = 0;
+      for (int h = 0; h < g_nharts; h++) {
+        if (!g_hart_done[h]) { printf("[kuzgun]   hart %d: did not finish\n", h); continue; }
+        printf("[kuzgun]   hart %d: cycles=%llu instret=%llu IPC=%.3f\n", h, (unsigned long long)g_hart_cyc[h],
+               (unsigned long long)g_hart_inst[h], g_hart_cyc[h] ? (double)g_hart_inst[h] / g_hart_cyc[h] : 0.0);
+        si += g_hart_inst[h]; mc = std::max(mc, g_hart_cyc[h]);
+      }
+      printf("[kuzgun]   all harts: instret=%llu in %llu cycles, throughput IPC=%.3f\n", (unsigned long long)si,
+             (unsigned long long)mc, mc ? (double)si / mc : 0.0);
+    }
     printf("[kuzgun] cond branches=%llu mispredicts=%llu accuracy=%.3f%% MPKI=%.3f\n",
            (unsigned long long)br, (unsigned long long)brm, br ? 100.0 * (br - brm) / br : 100.0,
            inst ? 1000.0 * brm / inst : 0.0);
     printf("[kuzgun] indirect/ret=%llu mispredicts=%llu decode-redirects=%llu\n",
            (unsigned long long)jr, (unsigned long long)jrm, (unsigned long long)top->perf_dec_redirect);
-    {
+    if (g_nharts == 1) {   // (the RAS counters are summed over harts, jr / jrm are hart 0's)
       uint64_t rt = st[51], rtm = st[52], ij = jr - rt, ijm = jrm - rtm;   // ST_RET, ST_RET_MISP
       printf("[kuzgun]   returns (RAS)=%llu mispredicts=%llu accuracy=%.3f%% | other indirect (ITTAGE / BTB)=%llu mispredicts=%llu accuracy=%.3f%%\n",
              (unsigned long long)rt, (unsigned long long)rtm, rt ? 100.0 * (rt - rtm) / rt : 100.0,

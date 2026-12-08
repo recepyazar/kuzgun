@@ -1,6 +1,8 @@
 // ============================================================================
-// Simulation SoC: core + memory subsystem (L2 + DRAM model) + CLINT + UART
-// (16550 subset) + PLIC stub.
+// Simulation SoC: NUM_HARTS cores + memory subsystem (L2 + DRAM model) +
+// CLINT (per-hart msip / mtimecmp) + UART (16550 subset) + PLIC stub.
+// The dbg_st_* and perf_* ports show hart 0; every hart's stores also go to
+// the testbench through kz_trace_store (lock-step store checking).
 // ============================================================================
 module kz_soc
   import kz_pkg::*;
@@ -25,17 +27,31 @@ module kz_soc
 );
   import "DPI-C" function void    kz_uart_putc(input byte c);
   import "DPI-C" function int     kz_uart_getc();          // -1: no input (testbench +uart-rx)
-  import "DPI-C" function void    kz_finish(input int code);
+  import "DPI-C" function void    kz_finish(input int hart, input int code, input longint cycles,
+                                            input longint instret);
+  import "DPI-C" function void    kz_trace_store(input int hart, input longint addr, input longint data,
+                                                 input byte mask);
 
-  line_req_t    ic_req, dc_req;
-  line_rsp_t    ic_rsp, dc_rsp;
-  io_req_t      io_req;
-  io_rsp_t      io_rsp;
-  logic         mtip, msip;
-  logic         wfi_wait;     // core idles in WFI
-  logic         fast_idle;    // +fast-idle: jump mtime to mtimecmp while the core idles
-  logic [63:0]  mtime, mtimecmp;
-  perf_t        perf;
+  localparam int NH = NUM_HARTS;
+  line_req_t    ic_req [NH], dc_req [NH];
+  line_rsp_t    ic_rsp [NH], dc_rsp [NH];
+  io_req_t      io_req [NH];
+  io_rsp_t      io_rsp [NH];
+  logic         mtip [NH], msip [NH];
+  logic         wfi_wait [NH];  // hart idles in WFI
+  logic         fast_idle;    // +fast-idle: jump mtime to the next mtimecmp while every hart idles
+  logic [63:0]  mtime, mtimecmp [NH];
+  perf_t        perf [NH];
+  // D$ coherence channels (COH)
+  coh_a_t dca [NH]; logic dca_rdy [NH];
+  coh_b_t dcb [NH]; logic dcb_rdy [NH];
+  coh_c_t dcc [NH]; logic dcc_rdy [NH];
+  coh_d_t dcd [NH]; logic dcd_rdy [NH];
+  coh_e_t dce [NH]; logic dce_rdy [NH];
+  logic         st_v [NH];
+  logic [55:0]  st_a [NH];
+  logic [63:0]  st_d [NH];
+  logic [7:0]   st_m [NH];
 
   // Run-time memory-system knobs (plusargs):
   //   +mem-lat=N  DRAM latency, request accept -> data (default MEM_LAT)
@@ -61,6 +77,8 @@ module kz_soc
   // report the build's ISA to the testbench (Spike configuration for +cosim)
   import "DPI-C" function void kz_cfg_isa(input longint misa, input int zba, input int zbb, input int zbs);
   initial kz_cfg_isa(MISA_IMPL, int'(HAS_ZBA), int'(HAS_ZBB), int'(HAS_ZBS));
+  import "DPI-C" function void kz_cfg_harts(input int n);
+  initial kz_cfg_harts(NUM_HARTS);
   initial begin
     int v;
     mem_lat = 16'(MEM_LAT);
@@ -87,24 +105,38 @@ module kz_soc
   end
 
 
-  kz_core u_core (
-    .clk, .rst_n, .mem_cfg,
-    .ic_req, .ic_rsp, .dc_req, .dc_rsp, .io_req, .io_rsp,
-    .mtip, .msip, .meip(1'b0), .seip(1'b0), .mtime,
-    .dbg_st_valid, .dbg_st_addr, .dbg_st_data, .dbg_st_mask, .wfi_wait, .perf
-  );
-  assign perf_cycles       = perf.cycles;
-  assign perf_instret      = perf.instret;
-  assign perf_cond_br      = perf.cond_br;
-  assign perf_cond_misp    = perf.cond_misp;
-  assign perf_jalr         = perf.jalr;
-  assign perf_jalr_misp    = perf.jalr_misp;
-  assign perf_dec_redirect = perf.dec_redirect;
+  for (genvar h = 0; h < NH; h++) begin : g_hart
+    kz_core u_core (
+      .clk, .rst_n, .mem_cfg,
+      .ic_req(ic_req[h]), .ic_rsp(ic_rsp[h]), .dc_req(dc_req[h]), .dc_rsp(dc_rsp[h]),
+      .dc_a(dca[h]), .dc_a_rdy(dca_rdy[h]), .dc_b(dcb[h]), .dc_b_rdy(dcb_rdy[h]), .dc_c(dcc[h]),
+      .dc_c_rdy(dcc_rdy[h]), .dc_d(dcd[h]), .dc_d_rdy(dcd_rdy[h]), .dc_e(dce[h]), .dc_e_rdy(dce_rdy[h]),
+      .io_req(io_req[h]), .io_rsp(io_rsp[h]),
+      .mtip(mtip[h]), .msip(msip[h]), .meip(1'b0), .seip(1'b0), .mtime, .hartid(HID_W'(h)),
+      .dbg_st_valid(st_v[h]), .dbg_st_addr(st_a[h]), .dbg_st_data(st_d[h]), .dbg_st_mask(st_m[h]),
+      .wfi_wait(wfi_wait[h]), .perf(perf[h])
+    );
+    // (an LR / SC / AMO ownership request is a store with no bytes: not traced)
+    always_ff @(posedge clk) if (rst_n && st_v[h] && st_m[h] != '0) kz_trace_store(h, 64'(st_a[h]), st_d[h], st_m[h]);
+  end
+  assign dbg_st_valid      = st_v[0];
+  assign dbg_st_addr       = st_a[0];
+  assign dbg_st_data       = st_d[0];
+  assign dbg_st_mask       = st_m[0];
+  assign perf_cycles       = perf[0].cycles;
+  assign perf_instret      = perf[0].instret;
+  assign perf_cond_br      = perf[0].cond_br;
+  assign perf_cond_misp    = perf[0].cond_misp;
+  assign perf_jalr         = perf[0].jalr;
+  assign perf_jalr_misp    = perf[0].jalr_misp;
+  assign perf_dec_redirect = perf[0].dec_redirect;
 
   // ------------------------------------------------------------------ memory
   kz_memsys u_mem (
     .clk, .rst_n, .cfg(mem_cfg), .mem_lat, .mem_ii, .mem_jitter, .mem_stall, .stress_seed,
-    .ic_req, .ic_rsp, .dc_req, .dc_rsp
+    .ic_req, .ic_rsp, .dc_req, .dc_rsp,
+    .dc_a(dca), .dc_a_rdy(dca_rdy), .dc_b(dcb), .dc_b_rdy(dcb_rdy), .dc_c(dcc), .dc_c_rdy(dcc_rdy),
+    .dc_d(dcd), .dc_d_rdy(dcd_rdy), .dc_e(dce), .dc_e_rdy(dce_rdy)
   );
 
   // ------------------------------------------------------------------ IO
@@ -116,13 +148,38 @@ module kz_soc
   logic        io_pend;
   logic [63:0] io_rd;
   logic io_gnt;
-  assign io_gnt = io_req.valid && !io_pend;
-  assign io_rsp = '{gnt: io_gnt, rvalid: io_pend, rdata: io_rd};
-  assign mtip = (mtime >= mtimecmp);
+  // one IO access at a time, harts in round-robin order
+  logic [HID_W-1:0] io_rr, io_h, io_ph;  // next hart to favour, chosen hart, hart of the pending read
+  io_req_t          io_q;              // the chosen request
+  always_comb begin
+    io_h = io_rr; io_q = '0;
+    for (int k = NH - 1; k >= 0; k--) begin
+      int h;
+      h = (int'(io_rr) + k) % NH;
+      if (io_req[h].valid) io_h = HID_W'(h);
+    end
+    io_q = io_req[io_h];
+  end
+  assign io_gnt = io_q.valid && !io_pend;
+  for (genvar h = 0; h < NH; h++) begin : g_io
+    assign io_rsp[h] = '{gnt: io_gnt && io_h == HID_W'(h), rvalid: io_pend && io_ph == HID_W'(h), rdata: io_rd};
+    assign mtip[h] = (mtime >= mtimecmp[h]);
+  end
+  // +fast-idle: the earliest timer of all harts
+  logic [63:0] cmp_min;
+  logic        all_wfi;
+  always_comb begin
+    cmp_min = '1; all_wfi = 1'b1;
+    for (int h = 0; h < NH; h++) begin
+      if (mtimecmp[h] < cmp_min) cmp_min = mtimecmp[h];
+      all_wfi &= wfi_wait[h];
+    end
+  end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      mtime <= '0; mtimecmp <= '1; msip <= 1'b0; rtc_div <= '0; io_pend <= 1'b0; io_rd <= '0;
+      mtime <= '0; rtc_div <= '0; io_pend <= 1'b0; io_rd <= '0; io_rr <= '0; io_ph <= '0;
+      for (int h = 0; h < NH; h++) begin mtimecmp[h] <= '1; msip[h] <= 1'b0; end
       u_dll <= '0; u_dlm <= '0; u_ier <= '0; u_lcr <= '0; u_mcr <= '0; u_scr <= '0;
       u_rx_v <= 1'b0; u_rx_d <= '0; u_rx_poll <= '0;
     end else begin
@@ -131,10 +188,11 @@ module kz_soc
       // simulation speed-up: nothing to do until the next timer interrupt
       // (time only appears to run faster; jumps of at most 1 s, so a
       // disabled timer (mtimecmp = -1) is never jumped to)
-      if (fast_idle && wfi_wait && mtimecmp > mtime + 1 && mtimecmp - mtime < 64'd1000000) begin
-        mtime <= mtimecmp; rtc_div <= '0;
+      if (fast_idle && all_wfi && cmp_min > mtime + 1 && cmp_min - mtime < 64'd1000000) begin
+        mtime <= cmp_min; rtc_div <= '0;
       end
       io_pend <= io_gnt;
+      if (io_gnt) begin io_ph <= io_h; io_rr <= HID_W'((int'(io_h) + 1) % NH); end
       u_rx_poll <= u_rx_poll + 1'b1;
       if (!u_rx_v && u_rx_poll == '0) begin
         int c;
@@ -144,26 +202,39 @@ module kz_soc
       if (io_gnt) begin
         logic [63:0] a, wd, rdv;
         logic [63:0] bm;
-        a  = {8'd0, io_req.addr};
-        for (int b = 0; b < 8; b++) bm[b*8 +: 8] = {8{io_req.mask[b]}};
-        wd = io_req.wdata;
+        a  = {8'd0, io_q.addr};
+        for (int b = 0; b < 8; b++) bm[b*8 +: 8] = {8{io_q.mask[b]}};
+        wd = io_q.wdata;
         rdv = '0;
         if (a >= CLINT_BASE && a < CLINT_BASE + CLINT_SIZE) begin
-          unique case ({a[15:3], 3'b000})
-            16'h0000: begin rdv = {63'd0, msip}; if (io_req.we && io_req.mask[0]) msip <= wd[0]; end
-            16'h4000: begin rdv = mtimecmp; if (io_req.we) mtimecmp <= (mtimecmp & ~bm) | (wd & bm); end
-            16'hBFF8: begin rdv = mtime; if (io_req.we) mtime <= (mtime & ~bm) | (wd & bm); end
-            default: ;
-          endcase
+          // msip of hart h at 0x0 + 4h (two harts per dword), mtimecmp at
+          // 0x4000 + 8h, mtime at 0xBFF8
+          if (a[15:14] == 2'b00) begin
+            for (int l = 0; l < 2; l++) begin
+              int h;
+              h = 2 * int'(a[13:3]) + l;
+              if (h < NH) begin
+                rdv[32*l] = msip[h];
+                if (io_q.we && io_q.mask[4*l]) msip[h] <= wd[32*l];
+              end
+            end
+          end else if (a[15:3] >= 13'h0800 && int'(a[15:3]) < 'h800 + NH) begin
+            int h;
+            h = int'(a[15:3]) - 'h800;
+            rdv = mtimecmp[h];
+            if (io_q.we) mtimecmp[h] <= (mtimecmp[h] & ~bm) | (wd & bm);
+          end else if ({a[15:3], 3'b000} == 16'hBFF8) begin
+            rdv = mtime; if (io_q.we) mtime <= (mtime & ~bm) | (wd & bm);
+          end
         end else if (a >= TEST_BASE && a < TEST_BASE + TEST_SIZE) begin
           // sifive,test0: 0x5555 pass/poweroff, (code<<16)|0x3333 fail, 0x7777 reset
-          if (io_req.we && a[11:3] == '0 && io_req.mask[0]) kz_finish(int'(wd[31:0]));
+          if (io_q.we && a[11:3] == '0 && io_q.mask[0]) kz_finish(int'(io_h), int'(wd[31:0]), perf[io_h].cycles, perf[io_h].instret);
         end else if (a >= UART_BASE && a < UART_BASE + UART_SIZE) begin
           // 16550 register file (byte registers at offsets 0..7): TX, and a
           // one-byte receive register fed from the testbench (+uart-rx);
           // no interrupts (consoles poll LSR).
           for (int b = 0; b < 8; b++) begin
-            if (io_req.mask[b]) begin
+            if (io_q.mask[b]) begin
               logic [2:0] r;
               logic [7:0] v, w;
               logic dlab;
@@ -173,16 +244,16 @@ module kz_soc
               v = '0;
               unique case (r)
                 3'd0: begin v = dlab ? u_dll : u_rx_d;
-                            if (io_req.we) begin if (dlab) u_dll <= w; else kz_uart_putc(w); end
+                            if (io_q.we) begin if (dlab) u_dll <= w; else kz_uart_putc(w); end
                             else if (!dlab) u_rx_v <= 1'b0; end         // RBR read pops
                 3'd1: begin v = dlab ? u_dlm : u_ier;
-                            if (io_req.we) begin if (dlab) u_dlm <= w; else u_ier <= w & 8'h0F; end end
+                            if (io_q.we) begin if (dlab) u_dlm <= w; else u_ier <= w & 8'h0F; end end
                 3'd2: v = 8'hC1;                       // IIR: FIFOs enabled, no interrupt
-                3'd3: begin v = u_lcr; if (io_req.we) u_lcr <= w; end
-                3'd4: begin v = u_mcr; if (io_req.we) u_mcr <= w & 8'h1F; end
+                3'd3: begin v = u_lcr; if (io_q.we) u_lcr <= w; end
+                3'd4: begin v = u_mcr; if (io_q.we) u_mcr <= w & 8'h1F; end
                 3'd5: v = {7'h30, u_rx_v};              // LSR: THR empty, TX idle, DR
                 3'd6: v = 8'hB0;                       // MSR: DCD, DSR, CTS
-                3'd7: begin v = u_scr; if (io_req.we) u_scr <= w; end
+                3'd7: begin v = u_scr; if (io_q.we) u_scr <= w; end
                 default: ;
               endcase
               rdv[b*8 +: 8] = v;

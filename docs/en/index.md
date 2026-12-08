@@ -20,6 +20,9 @@ SystemVerilog.  It supports M/S/U privilege and Sv39 virtual memory and
   an ITTAGE indirect predictor, RAS and BTB, all removable.
 - **Memory hierarchy**: non-blocking L1 I$ / D$ with prefetchers and a
   shared L2, every cache and predictor array on a synchronous SRAM wrapper.
+- **Multicore**: 2–4 cores with coherent caches (MESI L1s, inclusive L2
+  with a directory, atomics), SMP Linux on two harts; see
+  [Multicore](multicore.md).
 - **Configurable**: every structure, predictor and ISA extension (M, A, F,
   D, C, Zba, Zbb, Zbs, S/U modes) is a build knob; see
   [Configuration](configuration.md).

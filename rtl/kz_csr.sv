@@ -36,6 +36,7 @@ module kz_csr
   input  logic         meip,
   input  logic         seip,
   input  logic [63:0]  mtime,
+  input  logic [HID_W-1:0] hartid,
   output logic         irq_take,
   output logic [5:0]   irq_code,
   output logic         irq_pend_local,  // some interrupt pending & enabled in mie (WFI wake-up)
@@ -134,7 +135,8 @@ module kz_csr
       12'h143: rd = stval;
       12'h144: rd = mip_v & mideleg;
       12'h180: rd = satp;
-      12'hF11, 12'hF12, 12'hF13, 12'hF14, 12'hF15: rd = '0;  // mvendorid marchid mimpid mhartid mconfigptr
+      12'hF11, 12'hF12, 12'hF13, 12'hF15: rd = '0;  // mvendorid marchid mimpid mconfigptr
+      12'hF14: rd = 64'(hartid);                    // mhartid
       12'h300: rd = mstatus_v;
       12'h301: rd = MISA_IMPL;
       12'h302: rd = medeleg;

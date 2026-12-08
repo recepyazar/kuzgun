@@ -24,6 +24,11 @@ for b in build/bench/*.riscv; do
 done
 scripts/build_membench.sh build/membench > build/membench.build.log 2>&1
 scripts/build_directed.sh build/directed > build/directed.build.log 2>&1
+# multicore: multi-hart tests (1 / 2 / 4 harts) and per-hart program copies
+scripts/build_mh.sh build/mh > build/mh.build.log 2>&1
+for n in 2 4; do
+  CM_ITER=3 scripts/build_mh_bench.sh "$SRC/coremark" build/mh_bench$n $n > build/mh_bench$n.build.log 2>&1 || echo "build fail: mh_bench$n"
+done
 grep -h "build fail" build/*.build.log || true
 printf "isa %s, isa_imac %s, arch %s, bench_cs %s, membench %s, directed %s\n" \
   "$(ls build/isa | grep -vc '^\.')" "$(ls build/isa_imac | grep -vc '^\.')" "$(ls build/arch/elf | wc -l)" "$(ls build/bench_cs | wc -l)" \

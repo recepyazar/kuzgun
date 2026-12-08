@@ -81,6 +81,11 @@ module kz_lsu
   output logic               dc_st_urgent,
   input  logic               dc_st_done,
   input  logic               dc_st_done_m,   // the M-stage SC / AMO write was done (see kz_dcache)
+  output logic               dc_lk_clr,      // COH: release the D$ line lock (AMO / SC done or flushed)
+  input  logic               dc_lost_v,      // COH: the D$ lost T on / evicted a line (LR reservation)
+  input  logic [49:0]        dc_lost_line,
+  input  logic               dc_lost2_v,
+  input  logic [49:0]        dc_lost2_line,
   // IO bus
   output io_req_t            io_req,
   input  io_rsp_t            io_rsp,
@@ -400,6 +405,7 @@ module kz_lsu
   end
 
   logic        m_done;
+  logic        m_own;       // COH: the ownership request of an LR / SC / AMO is done
   logic [63:0] m_raw;       // merged dword
   logic [63:0] m_res;
   logic        m_sc_ok;
@@ -409,7 +415,8 @@ module kz_lsu
   logic [7:0]  m_cfm;
   always_comb begin
     fwd_scan(m_pa, m_cfd, m_cfm);
-    m_pa_ok = mv && is_ldt(mu) && !m_io;
+    // (COH: an AMO / LR reads only once its line is owned, see m_own)
+    m_pa_ok = mv && is_ldt(mu) && !m_io && (!COH || !is_amo_like_m(mu) || m_own);
     m_rsp   = dc_rsp_v && m_rqp;
     m_full  = m_pa_ok && mu.op == MEM_LOAD && &(m_cfm | ~m_bmask);
     if (m_have)                              m_hv = m_raw_q;
@@ -476,7 +483,16 @@ module kz_lsu
     endcase
   end
 
-  assign m_sc_ok = resv_v && (resv_a == m_pa);
+  // COH: an LR / SC / AMO first makes its line T with an ownership request
+  // (a mask-0 store); AMO and SC also lock the line in the D$ until their
+  // write (probes to it wait), so nothing can come between read and write.
+  // Losing T or evicting the line clears an LR reservation (dc_lost*).
+  logic sc_resv;
+  assign sc_resv = resv_v && (resv_a == m_pa);
+  logic own_req;
+  assign own_req = COH && mv && is_amo_like_m(mu) && !m_io && !m_own && !(mu.op == MEM_SC && !sc_resv);
+  assign dc_lk_clr = flush || (mv && m_done && mu.op != MEM_LR);   // (an LR's lock times out or ends at the SC)
+  assign m_sc_ok = sc_resv && (!COH || m_own);
 
   // D-cache store port: SC / AMO from M, else STQ drain
   logic m_wr;    // M-stage wants to write
@@ -489,7 +505,14 @@ module kz_lsu
 
   always_comb begin
     dc_st = '0;
-    if (m_wr) begin
+    if (own_req) begin
+      dc_st.valid = 1'b1;
+      dc_st.addr  = {m_pa[55:3], 3'b000};
+      dc_st.mask  = '0;
+      dc_st.m_op  = 1'b1;
+      dc_st.lock  = 1'b1;
+      dc_st.data  = {63'd0, mu.op == MEM_LR};      // an LR's lock is timed (see kz_dcache)
+    end else if (m_wr) begin
       dc_st.valid = 1'b1;
       dc_st.addr  = {m_pa[55:3], 3'b000};
       dc_st.data  = ((mu.op == MEM_AMO) ? amo_new : m_wdata) << {m_pa[2:0], 3'b000};
@@ -529,7 +552,7 @@ module kz_lsu
           m_res = fmt_load(m_raw, m_pa[2:0], mu.msize, mu.munsigned, mu.rd_fp);
         end
         MEM_SC: begin
-          m_done = m_sc_ok ? dc_st_done_m : 1'b1;
+          m_done = m_sc_ok ? dc_st_done_m : !(COH && !m_own && sc_resv);   // (COH: wait for ownership)
           m_res  = m_sc_ok ? 64'd0 : 64'd1;
         end
         MEM_AMO: begin
@@ -629,7 +652,7 @@ module kz_lsu
       a_have <= 1'b0; a_trk <= 1'b0; a_rqp <= 1'b0; a_raw <= '0; a_fd <= '0; a_fm <= '0; a_mshr <= '0;
       m_have <= 1'b0; m_trk <= 1'b0; m_rqp <= 1'b0; m_early <= 1'b0; m_raw_q <= '0; m_fd <= '0; m_fm <= '0;
       m_mshr <= '0;
-      resv_v <= 1'b0; resv_a <= '0;
+      resv_v <= 1'b0; resv_a <= '0; m_own <= 1'b0;
       pf_v <= 1'b0; pf_vpn <= '0; pf_is_pf <= 1'b0;
       io_st_wait <= 1'b0;
       for (int i = 0; i < LQ; i++) begin l_v[i] <= 1'b0; l_hd[i] <= 1'b0; end
@@ -741,13 +764,16 @@ module kz_lsu
         // ---------------- M stage ----------------
         if (av && a_go && !a_exc && au.op != MEM_STORE) begin
           mv <= 1'b1; mu <= au; m_pa <= a_pa; m_io <= a_io; m_wdata <= a_rs2; m_io_sent <= 1'b0;
-          m_have <= a_have_e; m_raw_q <= a_raw_e;
-          m_trk <= a_trk_e; m_mshr <= a_trk ? a_mshr : dc_rsp_mshr;
+          // (COH: an AMO / LR reads again once its line is owned)
+          m_have <= a_have_e && !(COH && au.op inside {MEM_LR, MEM_AMO}); m_raw_q <= a_raw_e;
+          m_trk <= a_trk_e && !(COH && au.op inside {MEM_LR, MEM_AMO}); m_mshr <= a_trk ? a_mshr : dc_rsp_mshr;
+          m_own <= 1'b0;
           m_fd <= a_trk ? a_fd : a_cfd; m_fm <= a_trk ? a_fm : a_cfm;
           m_rqp <= a_need && !m_need && dc_rq_m_gnt; m_early <= ldw_valid;
         end else if (mv && (m_done || m_park)) begin
-          mv <= 1'b0; m_rqp <= 1'b0; m_early <= 1'b0;
+          mv <= 1'b0; m_rqp <= 1'b0; m_early <= 1'b0; m_own <= 1'b0;
         end else if (mv) begin
+          if (own_req && dc_st_done_m) m_own <= 1'b1;
           m_have <= m_have_now; m_raw_q <= m_hv;
           m_rqp <= m_need && dc_rq_m_gnt;
           if (m_new_trk) begin m_trk <= 1'b1; m_mshr <= dc_rsp_mshr; m_fd <= m_cfd; m_fm <= m_cfm; end
@@ -760,6 +786,8 @@ module kz_lsu
           if (mu.op == MEM_LR) begin resv_v <= 1'b1; resv_a <= m_pa; end
           if (mu.op == MEM_SC) resv_v <= 1'b0;
         end
+        if (COH && ((dc_lost_v && dc_lost_line == resv_a[55:6]) || (dc_lost2_v && dc_lost2_line == resv_a[55:6])))
+          resv_v <= 1'b0;
       end
     end
   end

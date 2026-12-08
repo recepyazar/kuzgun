@@ -706,9 +706,21 @@ package kz_pkg;
   // one response carrying the request id; writes are posted (no response).
   // The accepting level applies requests in acceptance order, so a write
   // followed by a read of the same line always returns the written data.
-  localparam int MID_W = 6;                    // request id width
-  localparam logic [MID_W-1:0] MID_IC = 6'h00; // I$ ids: 0x00..0x0F
-  localparam logic [MID_W-1:0] MID_DC = 6'h10; // D$ ids: 0x10..0x1F (MSHR index)
+  // Harts: NUM_HARTS cores, each with its own L1s, sharing the memory system
+  // and the IO devices (no coherence yet: software keeps data private).
+`ifdef KZ_NUM_HARTS
+  localparam int NUM_HARTS = `KZ_NUM_HARTS;
+`else
+  localparam int NUM_HARTS = 1;
+`endif
+  localparam int HART_W = (NUM_HARTS > 1) ? $clog2(NUM_HARTS) : 0;
+  localparam int HID_W  = (HART_W > 0) ? HART_W : 1;   // for hart-number signals
+  // Request id: {hart, source, index}. A core produces the low 6 bits (its
+  // hart bits are 0); kz_memsys inserts the hart number on the way down and
+  // clears it again in the response to the core.
+  localparam int MID_W = 6 + HART_W;           // request id width
+  localparam logic [MID_W-1:0] MID_IC = MID_W'(6'h00); // I$ ids: 0x00..0x0F
+  localparam logic [MID_W-1:0] MID_DC = MID_W'(6'h10); // D$ ids: 0x10..0x1F (MSHR index)
   typedef struct packed {
     logic             valid;
     logic             we;
@@ -723,6 +735,57 @@ package kz_pkg;
     logic [MID_W-1:0] rid;
     logic [511:0]     rdata;
   } line_rsp_t;
+
+  // ------------------------------------------------------------------------
+  // Coherence channels between the L1s and the L2 (multicore, M3; used only
+  // when COH = NUM_HARTS > 1).  TileLink-C style: every channel is a
+  // valid / ready pair; a message moves in a cycle with both high.
+  // Permissions: N (none = I), B (branch = S), T (trunk = E or M).
+  // Priority (deadlock freedom): E > D > C > B > A — a channel may wait only
+  // on higher-priority channels.  One active transaction per line at the L2;
+  // the L2 closes it when the GrantAck (E) arrives.
+  // Protocol: plans/tr/coherence_spec.md, model: formal/coherence.
+  // ------------------------------------------------------------------------
+  localparam int COH = (NUM_HARTS > 1) ? 1 : 0;
+  localparam int SRC_W  = MID_W;               // requester: {hart, MID_IC / MID_DC | MSHR}
+  localparam int SINK_W = 4;                   // L2 transaction (MSHR) number
+  typedef enum logic [1:0] { A_NTOB, A_NTOT, A_BTOT, A_GET } a_op_e;
+  typedef enum logic [1:0] { C_PACK, C_PACKD, C_REL, C_RELD } c_op_e;   // ProbeAck(Data), Release(Data)
+  typedef enum logic [1:0] { D_GRANT, D_GRANTD, D_ACCD, D_RELACK } d_op_e;
+  // shrink parameter of ProbeAck / Release: what the L1 had -> what it keeps
+  typedef enum logic [2:0] { SH_TTOB, SH_TTON, SH_BTON, SH_TTOT, SH_BTOB, SH_NTON } shrink_e;
+
+  typedef struct packed {
+    logic              valid;
+    a_op_e             op;
+    logic [55:6]       line;
+    logic [SRC_W-1:0]  source;
+  } coh_a_t;
+  typedef struct packed {                     // L2 -> one L1
+    logic              valid;
+    logic              to_n;                  // Probe(toN), else Probe(toB)
+    logic [55:6]       line;
+  } coh_b_t;
+  typedef struct packed {
+    logic              valid;
+    c_op_e             op;
+    shrink_e           param;
+    logic [55:6]       line;
+    logic [SRC_W-1:0]  source;
+    logic [511:0]      data;                  // C_PACKD / C_RELD
+  } coh_c_t;
+  typedef struct packed {                     // L2 -> one L1
+    logic              valid;
+    d_op_e             op;
+    logic              to_t;                  // Grant(Data): T, else B
+    logic [SRC_W-1:0]  source;                // the requester's id (routes the message)
+    logic [SINK_W-1:0] sink;                  // L2 transaction, echoed in the GrantAck
+    logic [511:0]      data;                  // D_GRANTD / D_ACCD
+  } coh_d_t;
+  typedef struct packed {
+    logic              valid;
+    logic [SINK_W-1:0] sink;
+  } coh_e_t;
 
   // Memory hierarchy sizes (see rtl/kz_memsys.sv, rtl/kz_l2.sv, rtl/kz_dcache.sv)
   // ISA knobs (override with -DKZ_<NAME>=0): an extension that is off is not
@@ -991,6 +1054,7 @@ package kz_pkg;
     logic [63:0] data;
     logic [7:0]  mask;
     logic        m_op;     // the M-stage SC / AMO write (not a store-queue drain)
+    logic        lock;     // COH: ownership request (mask 0) that locks the line (AMO / SC)
   } dc_st_req_t;
 
   // What commit needs of a uop (the ROB keeps only this, not the whole uop_t):
