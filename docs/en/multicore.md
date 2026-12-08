@@ -116,7 +116,9 @@ SMP Linux on two harts: OpenSBI picks a boot hart and Linux starts the other
 through SBI HSM (`smp: Brought up 1 node, 2 CPUs` at 22 M cycles), user space
 at 44 M, power-off at 68 M cycles.  The whole boot runs in lock-step: every
 commit of both harts matches Spike (300 loads / atomics took the other
-hart's order and were accepted by the shared-memory check).
+hart's order and were accepted by the shared-memory check).  The busybox
+self-test and the user-space tests (`utest`) pass on two CPUs as well
+(144 M cycles).
 
 ## Limits
 

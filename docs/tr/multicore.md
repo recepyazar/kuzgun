@@ -117,7 +117,8 @@ cycle'da 64 B) paylaşır ve dört hart'ta onu doyurur.
 ile başlatır (`smp: Brought up 1 node, 2 CPUs` 22 M cycle'da), kullanıcı alanı
 44 M'de, kapanış 68 M cycle'da.  Bütün boot lock-step'te koşar: iki hart'ın her
 commit'i Spike ile aynıdır (300 load / atomik diğer hart'ın sırasını gördü ve
-paylaşımlı bellek kontrolünce kabul edildi).
+paylaşımlı bellek kontrolünce kabul edildi).  busybox self-test'i ve kullanıcı
+alanı testleri (`utest`) de iki CPU'da geçer (144 M cycle).
 
 ## Sınırlar
 
