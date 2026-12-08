@@ -97,7 +97,7 @@ tutamaz).  T'yi kaybeden ya da çıkarılan bir satır LR rezervasyonunu siler.
 | Directed | `sw/mh`: özel bellek + IPI halkası + zamanlayıcılar (`mh_basic`), paylaşımlı sayaç / false sharing / çapraz okuma (`mh_share`), hart'lar arası kod değişikliği (`mh_smc`), atomikler (`mh_amo`) |
 | Rastgele | `sw/mh/stress.c` (okuma-okuma tutarlılığı, son değerler), `scripts/fuzz_mh.sh` (her hart'ta aynı anda bir rastgele program) |
 | Lock-step | çekirdek başına bir Spike hart'ı, paylaşımlı bellek modeli üstünde; paylaşımlı veriden load'lar store'ların gerçekleşme sırasıyla tutulan bir bellek gölgesine göre kontrol edilir; bir AMO'nun eski değeri, kendi store'undan hemen önce bellekte duran değer olmalıdır (atomiklik) |
-| Linux | iki hart'ta SMP Linux 6.6 + OpenSBI 1.5.1 |
+| Linux | iki hart'ta SMP Linux 6.6 + OpenSBI 1.5.1, bütün boot lock-step'te (8.6 M + 43.6 M commit, 8.8 M store) |
 
 Bunların hepsi gece CI'ında koşar (`mh 2/4`, `fuzz-mh`, `linux-smp-boot`).
 
@@ -115,7 +115,9 @@ cycle'da 64 B) paylaşır ve dört hart'ta onu doyurur.
 
 İki hart'ta SMP Linux: OpenSBI bir boot hart'ı seçer, Linux diğerini SBI HSM
 ile başlatır (`smp: Brought up 1 node, 2 CPUs` 22 M cycle'da), kullanıcı alanı
-44 M'de, kapanış 68 M cycle'da.
+44 M'de, kapanış 68 M cycle'da.  Bütün boot lock-step'te koşar: iki hart'ın her
+commit'i Spike ile aynıdır (300 load / atomik diğer hart'ın sırasını gördü ve
+paylaşımlı bellek kontrolünce kabul edildi).
 
 ## Sınırlar
 

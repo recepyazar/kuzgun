@@ -96,7 +96,7 @@ line).  A line that loses T or is evicted clears an LR reservation.
 | Directed | `sw/mh`: private memory + IPI ring + timers (`mh_basic`), shared counter / false sharing / cross reads (`mh_share`), cross-hart code modification (`mh_smc`), atomics (`mh_amo`) |
 | Random | `sw/mh/stress.c` (read-read coherence, final values), `scripts/fuzz_mh.sh` (a random program per hart at once) |
 | Lock-step | one Spike hart per core on a shared memory model; loads from shared data checked against a shadow of memory in performed-store order; an AMO's old value must be what memory held right before its own store (atomicity) |
-| Linux | SMP Linux 6.6 + OpenSBI 1.5.1 on two harts |
+| Linux | SMP Linux 6.6 + OpenSBI 1.5.1 on two harts, the whole boot in lock-step (8.6 M + 43.6 M commits, 8.8 M stores) |
 
 All of these run in the nightly CI (`mh 2/4`, `fuzz-mh`, `linux-smp-boot`).
 
@@ -114,7 +114,9 @@ path (64 B every 4 cycles) and saturates it at four harts.
 
 SMP Linux on two harts: OpenSBI picks a boot hart and Linux starts the other
 through SBI HSM (`smp: Brought up 1 node, 2 CPUs` at 22 M cycles), user space
-at 44 M, power-off at 68 M cycles.
+at 44 M, power-off at 68 M cycles.  The whole boot runs in lock-step: every
+commit of both harts matches Spike (300 loads / atomics took the other
+hart's order and were accepted by the shared-memory check).
 
 ## Limits
 
