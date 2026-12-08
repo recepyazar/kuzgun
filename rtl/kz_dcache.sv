@@ -320,7 +320,17 @@ module kz_dcache
   logic [WW-1:0] lk_way;
   logic          lk_t;                 // timed (LR)
   logic [6:0]    lk_cnt;
-  assign coh_b_rdy = COH && pb_st == P_IDLE && !pc_q.valid && !(lk_v && coh_b.line == lk_line);
+  // Store hold: a line acquired for a store (NtoT / BtoT) is kept for up to
+  // SH_CYC cycles or until a store writes it, so the store gets in before a
+  // probe takes the line away again (two harts, one storing, one polling the
+  // line, otherwise livelock: the store needs a few cycles after the Grant)
+  localparam int SH_CYC = 16;
+  logic          sh_v;
+  line_t         sh_line;
+  logic [WW-1:0] sh_way;
+  logic [4:0]    sh_cnt;
+  assign coh_b_rdy = COH && pb_st == P_IDLE && !pc_q.valid && !(lk_v && coh_b.line == lk_line) &&
+                     !(sh_v && coh_b.line == sh_line);
 
   // ---------------------------------------------------------------- operation in the response stage
   typedef enum logic [3:0] { R_NONE, R_LDR, R_LDM, R_PTW, R_ST, R_PF, R_VICT, R_FL, R_PRB } rop_e;
@@ -358,6 +368,7 @@ module kz_dcache
     for (int i = 0; i < NM; i++)
       if (m_st[i] != M_FREE && m_op[i] == A_BTOT && !m_lost[i] && set_of(m_line[i]) == st && m_way[i] == w) b = 1'b1;
     if (lk_v && set_of(lk_line) == st && lk_way == w) b = 1'b1;     // the locked AMO / SC line
+    if (sh_v && set_of(sh_line) == st && sh_way == w) b = 1'b1;     // a line held for its store
     return b;
   endfunction
 
@@ -675,6 +686,7 @@ module kz_dcache
       b_head <= '0; b_tail <= '0; b_cnt <= '0; b_un <= '0;
       pb_st <= P_IDLE; pb_line <= '0; pb_ton <= 1'b0; pb_way <= '0; pc_q <= '0; e_q <= '0;
       lk_v <= 1'b0; lk_line <= '0; lk_way <= '0; lk_t <= 1'b0; lk_cnt <= '0;
+      sh_v <= 1'b0; sh_line <= '0; sh_way <= '0; sh_cnt <= '0;
       lost_v <= 1'b0; lost_line <= '0; lost2_v <= 1'b0; lost2_line <= '0;
       f_st <= F_IDLE; fl_idx <= '0;
       r_op <= R_NONE; r_set <= '0; r_dw <= '0; r_line <= '0; r_m <= '0; r_way <= '0; r_bump <= 1'b0;
@@ -685,8 +697,16 @@ module kz_dcache
     end else begin
       logic [BW:0]   bc, bu;
       logic [BW-1:0] bt;
+      // way cache: updated on local copies and written back as whole arrays
+      // (indexed and looped non-blocking writes to it from several places
+      // were mis-scheduled by Verilator 5.028: a learnt entry was lost)
+      logic          wcv_n [2];
+      line_t         wcl_n [2];
+      logic [WW-1:0] wcw_n [2];
+      logic          wcrr_n;
       logic          inst;          // an install writes set inst_set this cycle
       logic [IW-1:0] inst_set;
+      wcv_n = wc_v; wcl_n = wc_l; wcw_n = wc_w; wcrr_n = wc_rr;
       bc = b_cnt; bu = b_un; bt = b_tail;
       inst = (op == O_IN) || (op == O_IN2);
       inst_set = (op == O_IN2) ? r_set : in_set;
@@ -732,6 +752,7 @@ module kz_dcache
         if (COH) begin
           perm_t[s][w] <= m_tot[m];
           e_q <= '{valid: 1'b1, sink: m_sink[m]};          // GrantAck
+          if (m_op[m] != A_NTOB) begin sh_v <= 1'b1; sh_line <= m_line[m]; sh_way <= w; sh_cnt <= 5'(SH_CYC); end
         end
       end
       // COH: upgrade granted without data: the S copy becomes T in place
@@ -739,6 +760,7 @@ module kz_dcache
         perm_t[set_of(m_line[up_m])][m_way[up_m]] <= 1'b1;
         e_q <= '{valid: 1'b1, sink: m_sink[up_m]};
         m_st[up_m] <= M_FREE;
+        sh_v <= 1'b1; sh_line <= m_line[up_m]; sh_way <= m_way[up_m]; sh_cnt <= 5'(SH_CYC);
       end
       if (COH && e_q.valid && coh_e_rdy && !(op == O_IN || op == O_IN2) && !(up_v && in_ok)) e_q.valid <= 1'b0;
       lost2_v <= COH && r_op == R_VICT;
@@ -774,6 +796,10 @@ module kz_dcache
         dirty[set_of(st_l)][st_way] <= 1'b1;
         pfb[set_of(st_l)][st_way]   <= 1'b0;
       end
+      if (COH && sh_v && !(op == O_IN || op == O_IN2) && !(up_v && in_ok)) begin   // (a new hold above wins)
+        if ((st_wr && st_l == sh_line && st.mask != '0) || sh_cnt == 0) sh_v <= 1'b0;
+        else sh_cnt <= sh_cnt - 1'b1;
+      end
       if (COH) begin
         if (lk_clr || (st_wr && st.m_op && st.mask != '0) || (lk_v && lk_t && lk_cnt == 0)) lk_v <= 1'b0;
         if (lk_v && lk_t && lk_cnt != 0) lk_cnt <= lk_cnt - 1'b1;
@@ -794,18 +820,22 @@ module kz_dcache
         line_t         ll;
         logic [WW-1:0] lw;
         lv = 1'b0; ll = '0; lw = '0;
-        if (lr_hit_arr && (!COH || perm_t[r_set][lr_way])) begin lv = 1'b1; ll = rsp_pa[55:6]; lw = lr_way; end
+        // (COH: a store's tag check goes first; only stores need the way
+        // cache, and a load polling another line would otherwise take this
+        // port every cycle and the store would never get to write)
+        if (COH && sr_hit) begin lv = 1'b1; ll = r2_line; lw = sr_way; end
+        else if (lr_hit_arr && (!COH || perm_t[r_set][lr_way])) begin lv = 1'b1; ll = rsp_pa[55:6]; lw = lr_way; end
         else if (sr_hit) begin lv = 1'b1; ll = r2_line; lw = sr_way; end
         if (lv && !(inst && set_of(ll) == inst_set)) begin
           logic dup;
           dup = 1'b0;
-          for (int k = 0; k < 2; k++) if (wc_v[k] && wc_l[k] == ll) dup = 1'b1;
+          for (int k = 0; k < 2; k++) if (wcv_n[k] && wcl_n[k] == ll) dup = 1'b1;
           if (!dup) begin
-            wc_v[wc_rr] <= 1'b1; wc_l[wc_rr] <= ll; wc_w[wc_rr] <= lw; wc_rr <= !wc_rr;
+            wcv_n[wc_rr] = 1'b1; wcl_n[wc_rr] = ll; wcw_n[wc_rr] = lw; wcrr_n = !wc_rr;
           end
         end
         if (inst)
-          for (int k = 0; k < 2; k++) if (set_of(wc_l[k]) == inst_set) wc_v[k] <= 1'b0;
+          for (int k = 0; k < 2; k++) if (set_of(wcl_n[k]) == inst_set) wcv_n[k] = 1'b0;
       end
 
       // ---- replacement / prefetch-usefulness on load hits
@@ -918,14 +948,23 @@ module kz_dcache
             dirty[ps][pw]  <= 1'b0;
             if (pb_ton) begin valid[ps][pw] <= 1'b0; pfb[ps][pw] <= 1'b0; end
           end
-          for (int k = 0; k < 2; k++) if (wc_l[k] == pb_line) wc_v[k] <= 1'b0;
+          for (int k = 0; k < 2; k++) if (wcl_n[k] == pb_line) wcv_n[k] = 1'b0;
           if (pb_ton && mshr_match(pb_line, mi) && m_op[mi] == A_BTOT) m_lost[mi] <= 1'b1;
         end
       end
       b_tail <= bt; b_cnt <= bc; b_un <= bu;
+      wc_v <= wcv_n; wc_l <= wcl_n; wc_w <= wcw_n; wc_rr <= wcrr_n;
     end
   end
 
+`ifdef KZ_L2C_TRACE
+  always_ff @(posedge clk) if (rst_n && COH) begin
+    if (st.valid && st_l == 50'h2000041)
+      $display("%t DC st: can_w=%0d can_t=%0d wc=%0d blk=%0d mw=%0d wr=%0d op=%0d op2=%0d r2=%0d sh=%0d lk=%0d pb=%0d up_v=%0d in_ok=%0d",
+               $time, st_can_w, st_can_t, st_wc, st_blocked, st_mw, st_wr, op, op2, r2_op, sh_v, lk_v, pb_st, up_v, in_ok);
+    if (r2_op == R_ST && r2_line == 50'h2000041) $display("%t DC tagchk: hit=%0d hit_s=%0d up=%0d", $time, sr_hit, sr_hit_s, st_up);
+  end
+`endif
 `ifdef KZ_TRACE
   always_ff @(posedge clk) if (rst_n) begin
     if (pr_alloc) kz_stat(ST_DC_PTW_MISS, 1);

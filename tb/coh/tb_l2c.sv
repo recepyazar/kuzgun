@@ -43,18 +43,20 @@ module tb_l2c;
   int          m_cnt;                       // latency counter of the read in flight
   logic        m_busy;
   logic [49:0] m_line;
+  logic [MID_W-1:0] m_id;
   always_comb begin
     dn_rsp = '0;
     dn_rsp.gnt = dn_req.valid && !m_busy;
     dn_rsp.rvalid = m_busy && m_cnt == 0;
     dn_rsp.rdata = {448'd0, mem[idx_of(m_line)]};
+    dn_rsp.rid = m_id;
   end
   always_ff @(posedge clk) begin
     if (!rst_n) begin m_busy <= 0; m_cnt <= 0; end
     else begin
       if (dn_rsp.gnt) begin
         if (dn_req.we) mem[idx_of(dn_req.addr[55:6])] <= dn_req.wdata[63:0];
-        else begin m_busy <= 1; m_line <= dn_req.addr[55:6]; m_cnt <= 3 + int'($urandom % 20); end
+        else begin m_busy <= 1; m_line <= dn_req.addr[55:6]; m_id <= dn_req.id; m_cnt <= 3 + int'($urandom % 20); end
       end
       if (m_busy && m_cnt > 0) m_cnt <= m_cnt - 1;
       if (dn_rsp.rvalid) m_busy <= 0;
@@ -91,6 +93,7 @@ module tb_l2c;
     cqn[h]--;
   endtask
   logic        e_pend [N];
+  logic [SINK_W-1:0] e_sink [N];
   // I$ Get
   logic        ig_out [N];
   int          ig_l   [N];
@@ -182,7 +185,7 @@ module tb_l2c;
             if (rq_op[h] != A_NTOB) begin              // the store that wanted T
               dat[h][l] = {32'(h + 1), 32'(cyc)}; gold[l] = dat[h][l]; st[h][l] = L_M; nstore++;
             end
-            rq[h] = R_NONE; rq_lost[h] = 0; e_pend[h] = 1'b1; ngrant++;
+            rq[h] = R_NONE; rq_lost[h] = 0; e_pend[h] = 1'b1; e_sink[h] = d.sink; ngrant++;
           end
         end
         // ---- I$ D
@@ -195,7 +198,14 @@ module tb_l2c;
         end
         // ---- new activity
         if (rq[h] != R_NONE) begin
-          if (++rq_age[h] > LIM) begin $display("FAIL: hart %0d: request stuck for %0d cycles", h, LIM); $fatal(1); end
+          if (++rq_age[h] > LIM) begin
+            $display("FAIL: hart %0d: request stuck for %0d cycles (op %0d line %0d)", h, LIM, rq_op[h], rq_l[h]);
+            for (int t = 0; t < 8; t++)
+              $display("  slot %0d st=%0d line=%h pl=%h pend=%b h=%0d ic=%0d way=%0d res=%0d vact=%0d vl=%h", t, dut.x_st[t], dut.x_line[t], dut.x_pl[t],
+                       dut.x_pend[t], dut.x_h[t], dut.x_ic[t], dut.x_way[t], dut.x_wres[t], dut.x_vact[t], dut.x_vl[t]);
+            for (int g = 0; g < N; g++) $display("  hart %0d: bq_n=%0d cq=%0d rq=%0d e_pend=%0d dc_a.valid=%0d line=%h", g, dut.bq_n[g], cqn[g], rq[g], e_pend[g], dc_a[g].valid, dc_a[g].line);
+            $fatal(1);
+          end
         end else if (!e_pend[h] && $urandom % 4 == 0) begin
           int l, act;
           l = $urandom % NL; act = $urandom % 10;
@@ -233,7 +243,7 @@ module tb_l2c;
       end
       for (int h = 0; h < N; h++) begin
         dc_c[h] = cqn[h] > 0 ? cqa[h][0] : '0;
-        dc_e[h] = '{valid: e_pend[h], sink: '0};
+        dc_e[h] = '{valid: e_pend[h], sink: e_sink[h]};
       end
       check_swmr();
     end
