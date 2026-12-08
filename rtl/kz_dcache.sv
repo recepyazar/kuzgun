@@ -467,7 +467,12 @@ module kz_dcache
     else if (f_st == F_SCAN && !fl_idx[IW+WW] && fl_dirty && wbb_room) op = O_FL;
     else if (pt_busy && pt_need)                                op = O_PTW;
     else if (rq_m_v)                                            op = O_LDM;
-    else if (st_lost && st_can_w)                               op = O_STW;   // an urgent store first
+    // an urgent store first; so are, with COH, an ownership request (lock,
+    // mask 0: it must set its lock before the probe the L2 is about to send
+    // arrives) and a store to the line just acquired for it (store hold:
+    // another hart is likely waiting for the line, and spinning loads of
+    // this hart would otherwise hold the store back for 8 cycles)
+    else if ((st_lost || (COH && (st.lock || (sh_v && st_l == sh_line)))) && st_can_w) op = O_STW;
     else if (rq_r_v)                                            op = O_LDR;
     else if (st_can_w)                                          op = O_STW;
   end
@@ -961,11 +966,16 @@ module kz_dcache
   end
 
 `ifdef KZ_L2C_TRACE
+`ifndef KZ_DC_TRL
+`define KZ_DC_TRL 50'h2200006
+`endif
+  longint unsigned tr_cyc;
+  always_ff @(posedge clk) tr_cyc <= rst_n ? tr_cyc + 1 : 0;
   always_ff @(posedge clk) if (rst_n && COH) begin
-    if (st.valid && st_l == 50'h2000041)
-      $display("%t DC st: can_w=%0d can_t=%0d wc=%0d blk=%0d mw=%0d wr=%0d op=%0d op2=%0d r2=%0d sh=%0d lk=%0d pb=%0d up_v=%0d in_ok=%0d",
-               $time, st_can_w, st_can_t, st_wc, st_blocked, st_mw, st_wr, op, op2, r2_op, sh_v, lk_v, pb_st, up_v, in_ok);
-    if (r2_op == R_ST && r2_line == 50'h2000041) $display("%t DC tagchk: hit=%0d hit_s=%0d up=%0d", $time, sr_hit, sr_hit_s, st_up);
+    if (st.valid && st_l == `KZ_DC_TRL)
+      $display("%0d %m DC st: can_w=%0d can_t=%0d wc=%0d blk=%0d mw=%0d wr=%0d op=%0d op2=%0d r2=%0d sh=%0d lk=%0d pb=%0d up_v=%0d in_ok=%0d mask=%h lock=%0d",
+               tr_cyc, st_can_w, st_can_t, st_wc, st_blocked, st_mw, st_wr, op, op2, r2_op, sh_v, lk_v, pb_st, up_v, in_ok, st.mask, st.lock);
+    if (r2_op == R_ST && r2_line == `KZ_DC_TRL) $display("%0d %m DC tagchk: hit=%0d hit_s=%0d up=%0d", tr_cyc, sr_hit, sr_hit_s, st_up);
   end
 `endif
 `ifdef KZ_TRACE

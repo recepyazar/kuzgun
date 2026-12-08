@@ -500,18 +500,24 @@ module kz_l2c
 
 `ifdef KZ_L2C_TRACE
   logic dbg_d00;
+  longint unsigned tr_cyc;
+  always_ff @(posedge clk) tr_cyc <= rst_n ? tr_cyc + 1 : 0;
+  logic [N-1:0] tr_av;
+  always_ff @(posedge clk) for (int h = 0; h < N; h++) tr_av[h] <= dc_a[h].valid;
   always_ff @(posedge clk) dbg_d00 <= l_dirty[0][0];
   always_ff @(posedge clk) if (rst_n) begin
-    if (SETS == 2 && l_dirty[0][0] != dbg_d00) $display("%t   DIRTY[0][0] %0d -> %0d (tag line %h, v=%0d)", $time, dbg_d00, l_dirty[0][0], {l_tag[0][0], 1'b0}, l_v[0][0]);
-    if (c_go) $display("%t C h%0d op=%0d param=%0d line=%h data=%h", $time, c_h, dc_c[c_h].op, dc_c[c_h].param, dc_c[c_h].line, dc_c[c_h].data[63:0]);
-    if (a_go) $display("%t A pick=%0d op=%0d line=%h slot=%0d", $time, a_pick, a_req.op, a_req.line, t_free);
-    if (mm_go && dn_rsp.gnt) $display("%t MEM slot=%0d we=%0d line=%h st=%0d way=%0d xline=%h", $time, mm_t, dn_req.we, dn_req.addr[55:6], x_st[mm_t], x_way[mm_t], x_line[mm_t]);
-    if (gr_go) $display("%t GRANT slot=%0d h%0d ic=%0d op=%0d line=%h way=%0d ov=%0d own=%0d shr=%b", $time, gr_t, x_h[gr_t], x_ic[gr_t], x_op[gr_t], x_line[gr_t], x_way[gr_t],
+    if (SETS == 2 && l_dirty[0][0] != dbg_d00) $display("%0d   DIRTY[0][0] %0d -> %0d (tag line %h, v=%0d)", tr_cyc, dbg_d00, l_dirty[0][0], {l_tag[0][0], 1'b0}, l_v[0][0]);
+    if (c_go) $display("%0d C h%0d op=%0d param=%0d line=%h data=%h", tr_cyc, c_h, dc_c[c_h].op, dc_c[c_h].param, dc_c[c_h].line, dc_c[c_h].data[63:0]);
+    if (a_go) $display("%0d A pick=%0d op=%0d line=%h slot=%0d", tr_cyc, a_pick, a_req.op, a_req.line, t_free);
+    if (mm_go && dn_rsp.gnt) $display("%0d MEM slot=%0d we=%0d line=%h st=%0d way=%0d xline=%h", tr_cyc, mm_t, dn_req.we, dn_req.addr[55:6], x_st[mm_t], x_way[mm_t], x_line[mm_t]);
+    if (gr_go) $display("%0d GRANT slot=%0d h%0d ic=%0d op=%0d line=%h way=%0d ov=%0d own=%0d shr=%b", tr_cyc, gr_t, x_h[gr_t], x_ic[gr_t], x_op[gr_t], x_line[gr_t], x_way[gr_t],
                         l_ov[set_of(x_line[gr_t])][x_way[gr_t]], l_own[set_of(x_line[gr_t])][x_way[gr_t]], l_shr[set_of(x_line[gr_t])][x_way[gr_t]]);
-    if (dn_rsp.rvalid) $display("%t FILL slot=%0d line=%h way=%0d", $time, dn_rsp.rid[TW-1:0], x_line[dn_rsp.rid[TW-1:0]], x_way[dn_rsp.rid[TW-1:0]]);
+    if (dn_rsp.rvalid) $display("%0d FILL slot=%0d line=%h way=%0d", tr_cyc, dn_rsp.rid[TW-1:0], x_line[dn_rsp.rid[TW-1:0]], x_way[dn_rsp.rid[TW-1:0]]);
     for (int h = 0; h < N; h++) begin
-      if (dc_b[h].valid && dc_b_rdy[h]) $display("%t B h%0d toN=%0d line=%h", $time, h, dc_b[h].to_n, dc_b[h].line);
-      if (dd_q[h].valid && dc_d_rdy[h]) $display("%t D h%0d op=%0d toT=%0d sink=%0d", $time, h, dd_q[h].op, dd_q[h].to_t, dd_q[h].sink);
+      if (dc_b[h].valid && dc_b_rdy[h]) $display("%0d B h%0d toN=%0d line=%h", tr_cyc, h, dc_b[h].to_n, dc_b[h].line);
+      if (dc_a[h].valid && !tr_av[h]) $display("%0d AREQ h%0d op=%0d line=%h", tr_cyc, h, dc_a[h].op, dc_a[h].line);
+      if (dc_e[h].valid && dc_e_rdy[h]) $display("%0d E h%0d sink=%0d", tr_cyc, h, dc_e[h].sink);
+      if (dd_q[h].valid && dc_d_rdy[h]) $display("%0d D h%0d op=%0d toT=%0d sink=%0d", tr_cyc, h, dd_q[h].op, dd_q[h].to_t, dd_q[h].sink);
     end
   end
 `endif
