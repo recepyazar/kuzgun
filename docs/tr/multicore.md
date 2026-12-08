@@ -113,12 +113,41 @@ Hart başına bir program kopyasıyla (paylaşımlı veri yok) hart başına IPC
 CoreMark L1'lere sığar ve doğrusal ölçeklenir; STREAM L2 / DRAM yolunu (4
 cycle'da 64 B) paylaşır ve dört hart'ta onu doyurur.
 
+Paylaşımlı veri (`sw/mh/share.c`, tutarlı build'de hart başına bir kopya; en
+yavaş hart, her hart'ın işlem başına cycle'ı):
+
+| | 1 hart | 2 hart | 4 hart |
+|---|---|---|---|
+| tek word üzerinde `amoadd.d` | 4.0 | 30.0 | 60.0 |
+| spinlock (amoswap, test-and-test-and-set) + paylaşımlı sayaç | 25.0 | 67.0 | 154.1 |
+| false sharing: kendi dword'ü, bütün hart'lar tek satırda | 5.0 | 7.4 | 14.9 |
+| aynısı, hart başına bir satır | 5.0 | 5.0 | 5.0 |
+| salt okunan paylaşımlı dizi toplamı (eleman başına) | 2.01 | 3.02 | 2.05 |
+| ping-pong hart 0 ↔ hart 1 (bir tur) | – | 89.0 | 75.4 |
+
+Bir satır bir L1'den diğerine yaklaşık 45 cycle'da geçer (Acquire, L2
+lookup, probe, ProbeAckData, Grant); bir ping-pong turu bu geçişlerden iki
+tane artı satırı okuyup şimdi yazan hart'ın yükseltmesidir (BtoT).  Bu
+sayılardan iki D$ düzeltmesi çıktı: bir AMO'nun sahiplik isteği ve o store
+için yeni alınmış bir satıra yapılan store artık hart'ın kendi load
+okumalarından önce gider (bir AMO, işini yapabilmeden önce satırını yaklaşık
+üç kez kaybediyordu: iki hart'ta 197.7 → 30.0 cycle, dörtte 395.5 → 60.0;
+ping-pong 96.7 → 89.0).  Migratory sharing (bir satır hart'lar arasında
+sırayla okunup yazılıyorsa Get'e T ile cevap vermek) denendi ve bırakıldı:
+spinlock %7 iyileşti, ama bir bayrağı yoklayan hart'lar satırı yazmadan
+birbirinden aldı ve ping-pong %24 yavaşladı.
+
 İki hart'ta SMP Linux: OpenSBI bir boot hart'ı seçer, Linux diğerini SBI HSM
 ile başlatır (`smp: Brought up 1 node, 2 CPUs` 22 M cycle'da), kullanıcı alanı
 44 M'de, kapanış 68 M cycle'da.  Bütün boot lock-step'te koşar: iki hart'ın her
 commit'i Spike ile aynıdır (300 load / atomik diğer hart'ın sırasını gördü ve
 paylaşımlı bellek kontrolünce kabul edildi).  busybox self-test'i ve kullanıcı
 alanı testleri (`utest`) de iki CPU'da geçer (144 M cycle).
+
+Dört hart'ta (lock-step olmadan; dört Spike hart'ıyla çok yavaş) kernel
+bütün CPU'ları 39 M cycle'da açar (`smp: Brought up 1 node, 4 CPUs`),
+kullanıcı alanına 61 M'de varır ve 85 M cycle'da kapanır
+(`sw/linux/kuzgun_smp4.dts`).
 
 ## Sınırlar
 

@@ -153,7 +153,7 @@ case $JOB in
       if [[ $out == *": PASS"* && $out != *MISMATCH* ]]; then good "$t ($n harts, lock-step): $(grep -o 'loads that took.*' <<< "$out")"
       else bad "$t ($n harts): $(grep -m1 -E 'MISMATCH|FAIL|TIMEOUT' <<< "$out" | cut -c1-200)"; fi
     done
-    for b in stress coremark; do
+    for b in stress share coremark; do
       elfs=""; for h in $(seq 0 $((n - 1))); do elfs+=" +elf-hart=$B/${b}_$h"; done
       out=$(timeout 7200 "$S" $elfs +cosim +uart-quiet +max-cycles=80000000 2>&1)
       if [[ $out == *": PASS"* && $out != *MISMATCH* ]]; then good "$b copies ($n harts, lock-step): $(grep -m1 'all harts' <<< "$out" | sed 's/.*all harts: //')"

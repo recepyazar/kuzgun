@@ -43,4 +43,12 @@ for h in $(seq 0 $((NH - 1))); do
     "$HERE/sw/common/crt.S" "$HERE/sw/common/syscalls.c" "$HERE/sw/mh/stress.c" \
     -o "$OUT/stress_$h" 2> "$OUT/stress_$h.err" || { echo "build fail: stress_$h"; cat "$OUT/stress_$h.err"; exit 1; }
 done
+# shared-data kernels: coherence cost (needs the coherent build, NUM_HARTS = NH)
+for h in $(seq 0 $((NH - 1))); do
+  $CC -O2 -static -nostdlib -ffreestanding -fno-builtin-printf -fno-common -fuse-ld=lld \
+    -DPREALLOCATE=1 -DKZ_MH=1 -DNH=$NH -I"$HERE/sw/include" -I"$HERE/sw/common" -T"$OUT/test_$h.ld" \
+    -Wno-unused-command-line-argument -std=gnu99 \
+    "$HERE/sw/common/crt.S" "$HERE/sw/common/syscalls.c" "$HERE/sw/mh/share.c" \
+    -o "$OUT/share_$h" 2> "$OUT/share_$h.err" || { echo "build fail: share_$h"; cat "$OUT/share_$h.err"; exit 1; }
+done
 ls "$OUT"

@@ -112,6 +112,30 @@ Per-hart IPC with one program copy per hart (no shared data):
 CoreMark fits in the L1s and scales linearly; STREAM shares the L2 / DRAM
 path (64 B every 4 cycles) and saturates it at four harts.
 
+Shared data (`sw/mh/share.c`, one copy per hart on the coherent build; the
+slowest hart, cycles per operation of each hart):
+
+| | 1 hart | 2 harts | 4 harts |
+|---|---|---|---|
+| `amoadd.d` on one word | 4.0 | 30.0 | 60.0 |
+| spinlock (amoswap, test-and-test-and-set) + shared counter | 25.0 | 67.0 | 154.1 |
+| false sharing: own dword, one line for all harts | 5.0 | 7.4 | 14.9 |
+| the same, one line per hart | 5.0 | 5.0 | 5.0 |
+| read-shared array sum (per element) | 2.01 | 3.02 | 2.05 |
+| ping-pong hart 0 ↔ hart 1 (one round) | – | 89.0 | 75.4 |
+
+A line moves from one L1 to another in about 45 cycles (Acquire, L2
+lookup, probe, ProbeAckData, Grant); a ping-pong round is two such moves
+plus the upgrade (BtoT) of the hart that read the line and now writes it.
+Two D$ fixes came from these numbers: an AMO's ownership request and a
+store to a line just acquired for it now go before the hart's own load
+reads (an AMO used to lose its line about three times before it could
+perform: 197.7 → 30.0 cycles on two harts, 395.5 → 60.0 on four; ping-pong
+96.7 → 89.0).  A migratory-sharing grant (a Get answered with T when the
+line is read and then written by one hart after another) was tried and
+dropped: the spinlock improved by 7 %, but harts polling a flag took the
+line from each other without writing it and ping-pong got 24 % slower.
+
 SMP Linux on two harts: OpenSBI picks a boot hart and Linux starts the other
 through SBI HSM (`smp: Brought up 1 node, 2 CPUs` at 22 M cycles), user space
 at 44 M, power-off at 68 M cycles.  The whole boot runs in lock-step: every
@@ -119,6 +143,11 @@ commit of both harts matches Spike (300 loads / atomics took the other
 hart's order and were accepted by the shared-memory check).  The busybox
 self-test and the user-space tests (`utest`) pass on two CPUs as well
 (144 M cycles).
+
+On four harts (without lock-step, which is slow with four Spike harts)
+the kernel brings up all CPUs at 39 M cycles (`smp: Brought up 1 node, 4
+CPUs`), reaches user space at 61 M and powers off at 85 M cycles
+(`sw/linux/kuzgun_smp4.dts`).
 
 ## Limits
 
