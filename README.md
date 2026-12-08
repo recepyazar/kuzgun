@@ -11,7 +11,7 @@
 Kuzgun is a superscalar out-of-order **RV64GCB** (RV64GC + Zba/Zbb/Zbs)
 core in SystemVerilog.  It supports M/S/U privilege and Sv39 virtual memory
 and **boots Linux** (OpenSBI 1.5.1 + Linux 6.6, busybox user space) in
-simulation.  It simulates with Verilator alone and is verified in lock-step
+simulation, also **SMP Linux on two cores** with coherent caches.  It simulates with Verilator alone and is verified in lock-step
 against Spike.
 
 ![Kuzgun overview: fetch, decode and prediction, rename, issue, execute, commit; L1, L2, DRAM](docs/en/img/overview.svg)
@@ -27,6 +27,10 @@ against Spike.
   a shared non-blocking 256 KiB L2 and a DRAM model with latency, bandwidth
   and stall knobs.  Every cache and predictor array sits on a synchronous
   SRAM wrapper.
+- **Multicore**: 2–4 cores with coherent caches (MESI L1 D$, a shared
+  inclusive L2 with a precise directory, TileLink-C style channels),
+  atomics with forward-progress rules; the protocol is proven on a formal
+  model and SMP Linux boots in lock-step on two harts.
 - **FPU**: OpenHW/PULP [CVFPU (fpnew)](https://github.com/openhwgroup/cvfpu),
   vendored in `third_party/cvfpu`.
 - **Configurable**: widths, sizes, the predictors and every ISA extension
@@ -79,6 +83,8 @@ scripts/ci/run.sh smoke                                     # the CI smoke set
 
 Linux and an interactive busybox shell in simulation:
 [Running Linux](https://recepyazar.github.io/kuzgun/en/linux/).
+Two or four cores: `make sim CFG=2W DEFS="-DKZ_NUM_HARTS=2"`
+([Multicore](https://recepyazar.github.io/kuzgun/en/multicore/)).
 Build variants, e.g. `make sim CFG=2W DEFS="-DKZ_BP_DIR=1 -DKZ_HAS_F=0"`:
 [Configuration](https://recepyazar.github.io/kuzgun/en/configuration/).
 
@@ -91,6 +97,7 @@ Build variants, e.g. `make sim CFG=2W DEFS="-DKZ_BP_DIR=1 -DKZ_HAS_F=0"`:
 | [Pipeline](https://recepyazar.github.io/kuzgun/en/PIPELINE/) | cycle-by-cycle diagram: stages, pipeline registers, redirects |
 | [An instruction's journey](https://recepyazar.github.io/kuzgun/en/walkthrough/) | stage by stage: what each block does to an instruction |
 | [Configuration](https://recepyazar.github.io/kuzgun/en/configuration/) | presets and build knobs |
+| [Multicore](https://recepyazar.github.io/kuzgun/en/multicore/) | coherent caches, atomics, verification, SMP Linux |
 | [Verification](https://recepyazar.github.io/kuzgun/en/VERIFICATION/) | methods, campaigns, CI, coverage gaps |
 | [Running Linux](https://recepyazar.github.io/kuzgun/en/linux/) | boot test, busybox, user-space tests |
 | [Results](https://recepyazar.github.io/kuzgun/en/results/) | performance and accuracy tables |
