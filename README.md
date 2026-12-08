@@ -77,7 +77,7 @@ scripts/ci/build_tests.sh                # ISA, arch-test, benchmarks, directed 
 make sim                                 # 2W simulator -> build/obj_2W/Vkz_soc (CFG=1W|4W|MIN|TINY)
 
 build/obj_2W/Vkz_soc +elf=build/bench/coremark.riscv        # run CoreMark
-scripts/lockstep_all.sh build/obj_2W/Vkz_soc build/isa      # lock-step vs Spike: OK=320 TESTFAIL=1 N/A=2
+scripts/lockstep_all.sh build/obj_2W/Vkz_soc build/isa      # lock-step vs Spike: OK=321 TESTFAIL=0 N/A=2
 scripts/ci/run.sh smoke                                     # the CI smoke set
 ```
 

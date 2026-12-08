@@ -11,4 +11,5 @@ bool cosim_trap(int hart, uint64_t epc, int cause, bool irq, uint64_t tval);
 // a write reaching the D$ / IO port (dword address, byte mask), in memory order
 bool cosim_store(int hart, uint64_t pa, uint64_t data, uint8_t mask);
 void cosim_report();
-extern uint64_t cosim_cycle;   // current cycle (the testbench sets it)
+extern uint64_t cosim_cycle;     // current cycle (the testbench sets it)
+extern int cosim_pmp_n;          // PMP entries of the build (0: none, Spike's PMP kept open)

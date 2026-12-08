@@ -32,6 +32,7 @@
 #include "riscv/simif.h"
 
 uint64_t cosim_cycle = 0;   // set by the testbench every cycle (shared-memory load check)
+int cosim_pmp_n = 0;        // PMP entries of the build, set before cosim_init
 
 namespace {
 
@@ -185,7 +186,7 @@ bool csr_override(unsigned c) {
          c == 0xb00 || (c >= 0xb03 && c <= 0xb1f) ||                    // mcycle, mhpmcounter*
          (c >= 0x323 && c <= 0x33f) ||                                  // mhpmevent*
          c == 0x344 || c == 0x144 ||                                    // mip, sip
-         (c >= 0x3a0 && c <= 0x3ef) ||                                  // pmpcfg*, pmpaddr*
+         (cosim_pmp_n == 0 && c >= 0x3a0 && c <= 0x3ef) ||              // pmpcfg*, pmpaddr* (no PMP)
          c == 0xf12 || c == 0xf13;                                      // marchid, mimpid
 }
 bool is_load(uint32_t insn) {
@@ -194,6 +195,7 @@ bool is_load(uint32_t insn) {
 }
 
 void open_pmp() {
+  if (cosim_pmp_n > 0) return;          // a real PMP: compared, not opened
   g->p->put_csr(CSR_PMPADDR0, ~(reg_t)0 >> 10);
   g->p->put_csr(CSR_PMPCFG0, PMP_NAPOT | PMP_R | PMP_W | PMP_X);
 }
@@ -385,6 +387,7 @@ bool cosim_init(const uint8_t *dram, uint64_t dram_base, uint64_t dram_size,
   g_mem->cfg.isa = isa;
   g_mem->cfg.priv = priv;
   g_mem->cfg.trigger_count = 0;
+  if (cosim_pmp_n > 0) g_mem->cfg.pmpregions = cosim_pmp_n;
   g_mem->cfg.wfi_as_nop = true;     // Kuzgun's WFI commits once it stops waiting
   g_mem->cfg.mem_layout = {mem_cfg_t(dram_base, dram_size)};
   g_harts.resize(nharts);

@@ -685,6 +685,22 @@ package kz_pkg;
     logic [7:0]  perm;         // {D,A,G,U,X,W,R,V}
   } ptw_rsp_t;
 
+  // PMP (physical memory protection): PMP_N entries (presets: 16, MIN 8,
+  // TINY 0; 0 = none, accesses never checked, pmp CSRs read as 0).  Granularity 4 bytes; OFF / TOR /
+  // NA4 / NAPOT; L locks an entry and applies it to M mode.  As Spike:
+  // lowest-numbered match decides, a partial match fails, no match fails
+  // for S / U and passes for M.
+`ifdef KZ_PMP_N
+  localparam int PMP_N = `KZ_PMP_N;
+`elsif KZ_CFG_TINY
+  localparam int PMP_N = 0;          // M mode only
+`elsif KZ_CFG_MIN
+  localparam int PMP_N = 8;
+`else
+  localparam int PMP_N = 16;         // 1W / 2W / 4W
+`endif
+  localparam int PMP_NE = (PMP_N > 0) ? PMP_N : 1;
+
   // Architectural state broadcast from the CSR file
   typedef struct packed {
     logic [1:0]  priv;
@@ -699,7 +715,44 @@ package kz_pkg;
     logic        tvm;
     logic        tw;
     logic        tsr;
+    logic [PMP_NE-1:0][7:0]  pmp_cfg;    // {L, 0, 0, A[1:0], X, W, R}
+    logic [PMP_NE-1:0][53:0] pmp_addr;   // pmpaddr (physical address >> 2)
   } csr_state_t;
+
+  // may <len> bytes at physical address pa be accessed (acc: {X, W, R})
+  // with privilege priv?
+  function automatic logic pmp_ok(input csr_state_t c, input logic [55:0] pa, input int len,
+                                  input logic [1:0] priv, input logic [2:0] acc);
+    logic [53:0] w0, w1;              // word addresses of the first and last byte
+    if (PMP_N == 0) return 1'b1;
+    w0 = pa[55:2];
+    w1 = 54'((pa + 56'(len - 1)) >> 2);
+    for (int i = 0; i < PMP_N; i++) begin
+      logic m0, m1;
+      logic [53:0] lo, mask;
+      m0 = 1'b0; m1 = 1'b0;
+      unique case (c.pmp_cfg[i][4:3])
+        2'd1: begin                   // TOR
+                lo = (i == 0) ? '0 : c.pmp_addr[i - 1];
+                m0 = w0 >= lo && w0 < c.pmp_addr[i];
+                m1 = w1 >= lo && w1 < c.pmp_addr[i];
+              end
+        2'd2: begin m0 = w0 == c.pmp_addr[i]; m1 = w1 == c.pmp_addr[i]; end    // NA4
+        2'd3: begin                   // NAPOT: trailing ones of pmpaddr give the size
+                mask = c.pmp_addr[i] ^ (c.pmp_addr[i] + 54'd1);              // ones up to the first zero
+                m0 = (w0 & ~mask) == (c.pmp_addr[i] & ~mask);
+                m1 = (w1 & ~mask) == (c.pmp_addr[i] & ~mask);
+              end
+        default: ;
+      endcase
+      if (m0 || m1) begin
+        if (!(m0 && m1)) return 1'b0;                      // partial match
+        if (priv == PRIV_M && !c.pmp_cfg[i][7]) return 1'b1;
+        return (acc & ~c.pmp_cfg[i][2:0]) == 3'b000;
+      end
+    end
+    return priv == PRIV_M;
+  endfunction
 
   // Cache-line memory port (I$ refill, D$ refill/writeback, L2 <-> DRAM).
   // A request is accepted in the cycle gnt is high.  Reads return exactly

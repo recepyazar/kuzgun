@@ -24,8 +24,10 @@ coverage boşluklarını kayda geçirir.
 Lock-step co-simulation, MMIO load'ları ile sayaç, `mip`/`sip`, PMP
 register'ları ve `marchid`/`mimpid` okumalarında Kuzgun'un değerini alır;
 interrupt'lar Spike'a yalnızca Kuzgun onları aldığında verilir.  Yasal
-gerçekleme farkları: `misa` salt okunur (Spike'ın yazmaları geri alınır), PMP
-yok (Spike açık bir girdi tutar), debug trigger'ları yok (erişimler iki
+gerçekleme farkları: `misa` salt okunur (Spike'ın yazmaları geri alınır),
+`PMP_N = 0`'da Spike açık bir PMP girdisi tutar ve PMP register'ları Kuzgun'un
+değerini alır (PMP'li preset'lerde Spike'ın da aynı sayıda girdisi vardır ve
+karşılaştırılır), debug trigger'ları yok (erişimler iki
 tarafta da trap'e düşer), `medeleg[0]`.
 
 ## Bulunan hatalar
@@ -85,7 +87,7 @@ GitHub Actions aynı script'leri koşar (`scripts/ci/`); her iş yerelde de
 `scripts/ci/run.sh <iş>` ile çalışır.
 
 * **Her push / pull request** (`.github/workflows/ci.yml`, ~1 saat): 2W
-  modeli, lock-step ISA (yalnızca beklenen `pmpaddr` TESTFAIL'ine izin verilir;
+  modeli, lock-step ISA (TESTFAIL'e izin verilmez;
   `ma_data` p/v N/A),
   directed testler, bench ve 30 fuzz seed'i.
 * **Her gece** (`.github/workflows/nightly.yml`, Türkiye saatiyle 00:00):

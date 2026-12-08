@@ -444,7 +444,7 @@ module kz_core
   );
 
   kz_ptw u_ptw (
-    .clk, .rst_n, .flush(flush || tlb_flush), .satp_ppn(csr.satp_ppn),
+    .clk, .rst_n, .flush(flush || tlb_flush), .satp_ppn(csr.satp_ppn), .csr,
     .i_req(ptw_i_req), .d_req(ptw_d_req), .rsp(ptw_rsp),
     .m_req(ptw_m_req), .m_addr(ptw_m_addr), .m_gnt(ptw_m_gnt), .m_rvalid(ptw_m_rvalid), .m_rdata(ptw_m_rdata)
   );

@@ -268,7 +268,8 @@ module kz_lsu
     a_io = is_io({8'd0, a_pa});
     a_af = !a_misal && !a_pf && !a_need_ptw &&
            ((xlat && !tlb_hit && pf_v && pf_vpn == va[38:12] && !pf_is_pf) ||
-            !(is_dram({8'd0, a_pa}) || a_io || (is_ld && is_brom({8'd0, a_pa}))) || (a_io && is_amo_like));
+            !(is_dram({8'd0, a_pa}) || a_io || (is_ld && is_brom({8'd0, a_pa}))) || (a_io && is_amo_like) ||
+            !pmp_ok(csr, a_pa, 1 << au.msize, eff_priv, is_ld ? 3'b001 : 3'b010));   // PMP (AMO / SC: as a store)
     // store data / mask aligned into the dword
     unique case (au.msize)
       2'd0: a_mask = 8'b0000_0001 << va[2:0];

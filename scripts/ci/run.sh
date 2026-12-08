@@ -50,7 +50,7 @@ ls_dir() {   # <sim> <label> <dir> [expected testfails]
     good "$label: $line"
   fi
 }
-ISA_TESTFAIL="rv64mi-p-pmpaddr"   # no PMP yet (planned PMP_N knob)
+ISA_TESTFAIL=""   # (pmpaddr passes since the PMP; ma_data p/v are N/A)
 
 # run a campaign script in chunks until <minutes> are used up
 campaign() {   # <minutes> <chunk> <command (gets: iterations first-seed)>

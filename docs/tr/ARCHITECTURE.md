@@ -218,7 +218,11 @@ istatistiklerini yazdırır.
 ### Yetki seviyeleri
 M/S/U, `medeleg`/`mideleg`, vektörlü/doğrudan `xtvec`, `mstatus` (MPRV, SUM,
 MXR, TVM, TW, TSR, FS), sayaçlar (`cycle`, CLINT `mtime`'dan `time`,
-`instret`), PMP girdisi yok (sıfır okunur).
+`instret`), `PMP_N` girdili PMP (preset'ler: 16, MIN 8, TINY 0; OFF / TOR /
+NA4 / NAPOT, kilit biti, 4 byte granülerlik; Spike gibi reset: firmware
+yeniden programlayana kadar 0. girdi her şeye izin verir); fetch'ler, load /
+store'lar ve sayfa tablosu okumaları kontrol edilir, ihlal access fault
+verir.
 
 CSR komutları ROB başında yürütülür.  Bir CSR yazması, genç komutları yalnızca
 onların davranışını değiştirebiliyorsa flush eder: `satp`, `frm`/`fcsr` ve
@@ -415,4 +419,6 @@ kullanır (`CONFIG_RISCV_ISA_ZBB`).
   refresh yok).
 * Hizalanmamış load/store'lar trap'e düşer (OpenSBI bunları Linux için
   emüle eder).
-* PMP girdisi yok, debug modu yok, Sstc/Svnapot/Svpbmt/Zbc/Zbkb/V yok.
+* Debug modu yok, Sstc/Svnapot/Svpbmt/Zbc/Zbkb/V yok.  PMP bir fetch'i pc'sinde
+  (2 byte) kontrol eder; izinleri farklı bir bölgeye taşan fetch bloğu
+  bölünmez.

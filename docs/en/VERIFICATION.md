@@ -24,8 +24,10 @@ reasoning and the coverage gaps.
 Lock-step co-simulation takes Kuzgun's value for MMIO loads and for reads of
 counters, `mip`/`sip`, PMP registers and `marchid`/`mimpid`; interrupts are
 given to Spike only when Kuzgun takes them.  Legal implementation
-differences: `misa` read-only (Spike's writes undone), no PMP (Spike keeps an
-open entry), no debug triggers (accesses trap on both), `medeleg[0]`.
+differences: `misa` read-only (Spike's writes undone), no debug triggers
+(accesses trap on both), `medeleg[0]`.  With `PMP_N = 0` Spike keeps one open
+PMP entry and the PMP registers take Kuzgun's value; with PMP (the presets)
+Spike has the same number of entries and they are compared.
 
 ## Bugs found
 
@@ -81,8 +83,8 @@ GitHub Actions runs the same scripts (`scripts/ci/`); every job also runs
 locally with `scripts/ci/run.sh <job>`.
 
 * **Every push / pull request** (`.github/workflows/ci.yml`, ~1 h): 2W
-  model, lock-step ISA (only the expected `pmpaddr` TESTFAIL is
-  allowed; `ma_data` p/v are N/A), directed tests, bench and 30 fuzz seeds.
+  model, lock-step ISA (no TESTFAIL allowed;
+  `ma_data` p/v are N/A), directed tests, bench and 30 fuzz seeds.
 * **Every night** (`.github/workflows/nightly.yml`, 00:00 Türkiye): about
   30 jobs of up to 6 h each, with seeds derived from the date so every
   night tests new programs:

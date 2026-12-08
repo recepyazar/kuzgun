@@ -9,6 +9,7 @@ module kz_ptw
   input  logic        rst_n,
   input  logic        flush,
   input  logic [43:0] satp_ppn,
+  input  csr_state_t  csr,          // PMP: page-table reads are S-mode reads
   // requesters (level sensitive, held until response)
   input  ptw_req_t    i_req,
   input  ptw_req_t    d_req,
@@ -63,7 +64,7 @@ module kz_ptw
         end
         S_REQ: begin
           if (flush) st <= S_IDLE;
-          else if (!is_dram(addr)) begin
+          else if (!is_dram(addr) || !pmp_ok(csr, addr[55:0], 8, PRIV_S, 3'b001)) begin
             af <= 1'b1; st <= S_RESP;
           end else if (m_gnt) st <= S_WAIT;
         end

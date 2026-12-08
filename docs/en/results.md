@@ -6,7 +6,7 @@ All numbers are measured in simulation (Verilator); nothing here comes from sili
 ## Correctness (all three configurations)
 | Suite | Result |
 |---|---|
-| riscv-tests rv64ui/um/ua/uf/ud/uc/uzba/uzbb/uzbs/mi/si, physical + virtual (323 tests) | 318 commit-for-commit identical to Spike; 5 benign differences (`marchid`=0 vs Spike's 5; a spurious SC failure in Spike in `lrsc` p/v; `misa` is read-only, Spike lets `ma_fetch` clear C; no PMP, `pmpaddr` needs one) |
+| riscv-tests rv64ui/um/ua/uf/ud/uc/uzba/uzbb/uzbs/mi/si, physical + virtual (323 tests) | 319 commit-for-commit identical to Spike; 4 benign differences (`marchid`=0 vs Spike's 5; a spurious SC failure in Spike in `lrsc` p/v; `misa` is read-only, Spike lets `ma_fetch` clear C) |
 | riscv-arch-test 3.10.0, rv64i_m I/M/A/C/F/D/B/Zifencei/privilege (221 tests, `scripts/build_arch_tests.py`) | all 221 commit-for-commit identical to Spike, signatures included |
 | riscv-tests benchmarks + CoreMark | all pass (CoreMark CRCs match the reference values; CoreMark's own "Errors detected" line only reflects its ≥10 s rule for official runs) |
 | riscv-tests benchmarks + CoreMark (`rv64gc` and `rv64gc_zba_zbb_zbs` builds) and the memory microbenchmarks | all pass; commit logs identical to Spike from the first to the last instruction (run with `+cosim-counters`) |
@@ -29,7 +29,7 @@ change the architectural result, so any difference is a bug.
 | same with arch-test added and the X-randomised build (`make xrand`, state not set by reset differs per seed) | 400 | 400 identical |
 | `make xrand`, CoreMark with several X seeds | | found the ITTAGE init sweep not running under reset (fixed): cycle counts now independent of the seed |
 | `scripts/riscv_dv.py`: riscv-dv (pygen) random programs, M mode | 200 | 198 identical in the offline diff (2: riscv-dv writes `misa`, Spike drops B, Kuzgun's `misa` is read-only); 200 clean in lock-step |
-| Lock-step co-simulation (`+cosim`, `scripts/lockstep_all.sh`): ISA / arch-test / bench / riscv-dv | 754 | no mismatch (`pmpaddr` fails on both: no PMP yet; `ma_data` p/v N/A) |
+| Lock-step co-simulation (`+cosim`, `scripts/lockstep_all.sh`): ISA / arch-test / bench / riscv-dv | 754 | no mismatch, no TESTFAIL (`ma_data` p/v N/A) |
 | Lock-step Linux boot (OpenSBI + Linux 6.6 to `/init` and power-off), default memory system | 1 | 39.26 M instructions, 15 726 traps (86 interrupts), 6.43 M stores identical to Spike, instruction by instruction |
 | Lock-step Linux boot under random memory systems (`+mem-lat` / `+mem-ii` / jitter / stalls / `+no-l2` / `+bp-1rd`) | 4 | found an AMO applied twice when an interrupt arrived between its memory update and its commit (fixed); after the fix all 4 identical (88-104 interrupts each) |
 | `scripts/fuzz.sh` + `fuzz_gen.py`: random programs (M / S / U, Sv39, timer interrupts every 1-20 ticks, aliasing loads / stores / AMO / LR-SC, FP, M, B, branches, loops, indirect jumps, CSRs, fences, traps) under random memory systems, in lock-step | 2000 | first 1000: 970 identical, 30 were generator bugs (fixed, those seeds then pass); second 1000: all identical (11.3 M instructions, 318 k traps, 159 k interrupts; 221 M / 99 M+VM / 325 S / 355 U programs) |

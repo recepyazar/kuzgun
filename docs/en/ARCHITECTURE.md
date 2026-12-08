@@ -203,7 +203,10 @@ MSHR, LMQ, L2, DRAM and prefetch statistics at the end of every run.
 ### Privilege
 M/S/U, `medeleg`/`mideleg`, vectored/direct `xtvec`, `mstatus` (MPRV, SUM,
 MXR, TVM, TW, TSR, FS), counters (`cycle`, `time` from CLINT `mtime`,
-`instret`), no PMP entries (reads as zero).
+`instret`), PMP with `PMP_N` entries (presets: 16, MIN 8, TINY 0; OFF / TOR /
+NA4 / NAPOT, lock bit, 4-byte granularity; reset like Spike: entry 0 grants
+everything until firmware reprograms it); fetches, loads / stores and page
+table reads are checked and fault with an access fault.
 
 CSR instructions execute at the ROB head.  A CSR write flushes the younger
 instructions only if it can change how they behave: `satp`, `frm`/`fcsr`, and
@@ -386,4 +389,6 @@ its Zbb string-function alternatives (`CONFIG_RISCV_ISA_ZBB`).
 * The DRAM model has a fixed latency and bandwidth (no banks, rows or
   refresh).
 * Misaligned loads/stores trap (OpenSBI emulates them for Linux).
-* No PMP entries, no debug mode, no Sstc/Svnapot/Svpbmt/Zbc/Zbkb/V.
+* No debug mode, no Sstc/Svnapot/Svpbmt/Zbc/Zbkb/V.  The PMP checks a
+  fetch at its pc (2 bytes), so a fetch block running into a region with
+  other permissions is not split.

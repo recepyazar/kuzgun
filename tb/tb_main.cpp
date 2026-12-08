@@ -135,6 +135,7 @@ static void print_mem_stats(uint64_t inst, uint64_t cycles) {
 static int g_nharts = 1;
 static std::vector<bool> g_hart_done;
 static std::vector<uint64_t> g_hart_cyc, g_hart_inst;   // counters when the hart reported
+extern "C" void kz_cfg_pmp(int n) { cosim_pmp_n = n; }
 extern "C" void kz_cfg_harts(int n) {
   g_nharts = n; g_hart_done.assign(n, false); g_hart_cyc.assign(n, 0); g_hart_inst.assign(n, 0);
 }

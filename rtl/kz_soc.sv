@@ -79,6 +79,8 @@ module kz_soc
   initial kz_cfg_isa(MISA_IMPL, int'(HAS_ZBA), int'(HAS_ZBB), int'(HAS_ZBS));
   import "DPI-C" function void kz_cfg_harts(input int n);
   initial kz_cfg_harts(NUM_HARTS);
+  import "DPI-C" function void kz_cfg_pmp(input int n);
+  initial kz_cfg_pmp(PMP_N);
   initial begin
     int v;
     mem_lat = 16'(MEM_LAT);

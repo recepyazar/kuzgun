@@ -24,6 +24,7 @@ karşı aynı lock-step regresyonunu çalıştırır.
 | `HAS_M` `HAS_A` `HAS_F` `HAS_D` `HAS_C` | 0 / 1 (D, F'yi gerektirir) | ISA uzantıları: kapalı olan derlenmez, komutları illegal trap verir; `misa` uygulanan kümeyi gösterir |
 | `HAS_ZBA` `HAS_ZBB` `HAS_ZBS` | 0 / 1 | bit işleme uzantıları (üçü birden varsa `misa.B`) |
 | `HAS_S` `HAS_U` | 0 / 1 (S, U'yu gerektirir) | Sv39'lu supervisor modu, user modu; CSR'lar ve `mstatus` alanları buna uyar |
+| `PMP_N` | 0..16 (preset'ler: 16, MIN 8, TINY 0) | PMP girdileri; 0: PMP yok, CSR'ları 0 okunur |
 
 ## Küçük preset'ler
 

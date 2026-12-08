@@ -75,6 +75,49 @@ module kz_csr
   assign state.tw       = s_tw;
   assign state.tsr      = s_tsr;
 
+  // ---------------------------------------------------------------- PMP
+  // (Spike's WARL rules: a cfg write keeps L, A, X, W, R and drops W
+  // without R; locked entries ignore writes; an address under a locked TOR
+  // entry above it is locked too; next state on local copies, registered as
+  // whole arrays)
+  logic [7:0]  pmp_cfg_r  [PMP_NE];
+  logic [53:0] pmp_addr_r [PMP_NE];
+  for (genvar i = 0; i < PMP_NE; i++) begin : g_pmp_st
+    assign state.pmp_cfg[i]  = (i < PMP_N) ? pmp_cfg_r[i]  : 8'd0;
+    assign state.pmp_addr[i] = (i < PMP_N) ? pmp_addr_r[i] : 54'd0;
+  end
+  if (PMP_N > 0) begin : g_pmp
+    always_ff @(posedge clk or negedge rst_n) begin
+      if (!rst_n) begin
+        // reset as Spike (the platform may define it): entry 0 grants every
+        // access (NAPOT over everything, R W X), so software unaware of PMP
+        // runs; firmware reprograms the entries
+        for (int i = 0; i < PMP_NE; i++) begin pmp_cfg_r[i] <= '0; pmp_addr_r[i] <= '0; end
+        pmp_cfg_r[0]  <= 8'h1F;
+        pmp_addr_r[0] <= '1;
+      end else if (c_valid && c_we && !c_illegal && !t_valid) begin
+        logic [7:0]  cn [PMP_NE];
+        logic [53:0] an [PMP_NE];
+        cn = pmp_cfg_r; an = pmp_addr_r;
+        for (int i = 0; i < PMP_N; i++) begin
+          logic [7:0] b;
+          b = 8'h00;
+          if ((c_addr == 12'h3A0 && i < 8) || (c_addr == 12'h3A2 && i >= 8)) begin
+            b = wval[8*(i % 8) +: 8] & 8'h9F;
+            if (!b[0]) b[1] = 1'b0;                       // W without R is reserved
+            if (!pmp_cfg_r[i][7]) cn[i] = b;
+          end
+          if (c_addr == (12'h3B0 + 12'(i)) && !pmp_cfg_r[i][7] &&
+              !(i + 1 < PMP_N && pmp_cfg_r[(i + 1) % PMP_NE][7] && pmp_cfg_r[(i + 1) % PMP_NE][4:3] == 2'd1))
+            an[i] = wval[53:0];
+        end
+        pmp_cfg_r <= cn; pmp_addr_r <= an;
+      end
+    end
+  end else begin : g_no_pmp
+    always_comb for (int i = 0; i < PMP_NE; i++) begin pmp_cfg_r[i] = '0; pmp_addr_r[i] = '0; end
+  end
+
   logic [63:0] mstatus_v, sstatus_v, mip_v;
   always_comb begin
     mstatus_v = '0;
@@ -151,8 +194,9 @@ module kz_csr
       12'h342: rd = mcause;
       12'h343: rd = mtval;
       12'h344: rd = mip_v;
-      12'h3A0, 12'h3A2: rd = '0;                               // pmpcfg0/2
-      12'b0011_1011_????: rd = '0;                             // pmpaddr0..15
+      12'h3A0: for (int i = 0; i < 8; i++)  if (i < PMP_N) rd[8*i +: 8] = pmp_cfg_r[i];         // pmpcfg0
+      12'h3A2: for (int i = 8; i < 16; i++) if (i < PMP_N) rd[8*(i-8) +: 8] = pmp_cfg_r[i];     // pmpcfg2
+      12'b0011_1011_????: if (int'(c_addr[3:0]) < PMP_N) rd = {10'd0, pmp_addr_r[c_addr[3:0]]}; // pmpaddr0..15
       12'b0011_1100_????, 12'b0011_1101_????, 12'b0011_1110_????: rd = '0; // pmpaddr16..63
       12'b0011_1010_????: begin rd = '0; exists = !c_addr[0]; end       // pmpcfg (even only)
       12'hB00: rd = cosim_ctr ? minstret : mcycle;

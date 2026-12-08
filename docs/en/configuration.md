@@ -24,6 +24,7 @@ variant runs the same lock-step regression against Spike.
 | `HAS_M` `HAS_A` `HAS_F` `HAS_D` `HAS_C` | 0 / 1 (D needs F) | ISA extensions: a disabled one is not built and its instructions trap as illegal; `misa` reports the implemented set |
 | `HAS_ZBA` `HAS_ZBB` `HAS_ZBS` | 0 / 1 | bit-manipulation extensions (`misa.B` when all three are present) |
 | `HAS_S` `HAS_U` | 0 / 1 (S needs U) | supervisor mode with Sv39, user mode; CSRs and `mstatus` fields follow |
+| `PMP_N` | 0..16 (presets: 16, MIN 8, TINY 0) | PMP entries; 0: no PMP, its CSRs read as 0 |
 
 ## Small presets
 

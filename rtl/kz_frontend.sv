@@ -276,7 +276,10 @@ module kz_frontend
     end
   end
   assign ptw_af_hit = xlat && !tlb_hit && pf_v && pf_vpn == fpc[38:12] && pf_cause == EXC_IACCESS;
-  assign f_af = !f_pf && !need_ptw && (ptw_af_hit || !(is_dram({8'd0, pa}) || is_brom({8'd0, pa})));
+  // (PMP: checked at the fetch pc, 2 bytes; a fetch block running into a
+  // region with other permissions is not split)
+  assign f_af = !f_pf && !need_ptw && (ptw_af_hit || !(is_dram({8'd0, pa}) || is_brom({8'd0, pa})) ||
+                                       !pmp_ok(csr, pa, 2, csr.priv, 3'b100));
 
   always_comb begin
     logic [BKI-1:0] cb;
