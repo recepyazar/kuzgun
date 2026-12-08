@@ -126,6 +126,33 @@ uint64_t sh_store(uint64_t pa, uint64_t data, uint8_t mask) {   // returns the d
   while (q.size() > 2 && q[1].cyc + SH_WINDOW < cosim_cycle) q.pop_front();
   return before;
 }
+// virtual -> physical address of a data access by the current hart (bare,
+// or an Sv39 walk over the shared memory model; superpages included)
+bool va_to_pa(uint64_t va, uint64_t *pa) {
+  state_t *s = g->p->get_state();
+  bool mprv = get_field(s->mstatus->read(), MSTATUS_MPRV);
+  reg_t prv = (s->prv == PRV_M && mprv) ? get_field(s->mstatus->read(), MSTATUS_MPP) : s->prv;
+  reg_t satp = s->satp->read();
+  if (prv == PRV_M || get_field(satp, SATP64_MODE) == SATP_MODE_OFF) { *pa = va; return true; }
+  if (get_field(satp, SATP64_MODE) != SATP_MODE_SV39) return false;
+  uint64_t a = (satp & SATP64_PPN) << 12;
+  for (int lvl = 2; lvl >= 0; lvl--) {
+    uint64_t vpn = (va >> (12 + 9 * lvl)) & 0x1ff, pte;
+    char *h = g_mem->addr_to_mem(a + vpn * 8);
+    if (!h) return false;
+    memcpy(&pte, h, 8);
+    if (!(pte & 1)) return false;
+    uint64_t ppn = (pte >> 10) & ((1ull << 44) - 1);
+    if (pte & 0xa) {                                   // leaf (R or X)
+      uint64_t mask = (1ull << (12 + 9 * lvl)) - 1;
+      *pa = ((ppn << 12) & ~mask) | (va & mask);
+      return true;
+    }
+    a = ppn << 12;
+  }
+  return false;
+}
+
 // could a load of <size> bytes at pa have returned v?
 bool sh_load_ok(uint64_t pa, unsigned size, uint64_t v) {
   uint64_t a = pa & ~7ull;
@@ -292,16 +319,16 @@ bool check_trap_state(uint64_t epc, uint64_t cause, uint64_t tval, bool irq, cha
 // store (already in the store queue: AMOs write before they commit).  An SC
 // that succeeded on one side and failed on the other is made to match
 // Kuzgun (reservations legally differ).
-struct AtomPre { bool v = false; uint64_t addr = 0, rs2 = 0, mem = 0; unsigned size = 0; };
+struct AtomPre { bool v = false; uint64_t addr = 0, va = 0, rs2 = 0, mem = 0; unsigned size = 0; };   // addr: physical
 AtomPre atom_pre(uint32_t insn) {
   AtomPre a;
   if ((insn & 0x7f) != 0x2f || g_harts.size() < 2) return a;
   unsigned f5 = insn >> 27, w = (insn >> 12) & 7;
   if (f5 == 2 || (w != 2 && w != 3)) return a;            // LR: a load
   state_t *s = g->p->get_state();
-  bool bare = s->prv == PRV_M || get_field(s->satp->read(), SATP64_MODE) == SATP_MODE_OFF;
-  if (!bare) return a;
-  a.addr = s->XPR[(insn >> 15) & 31]; a.rs2 = s->XPR[(insn >> 20) & 31]; a.size = w == 3 ? 8 : 4;
+  uint64_t pa = 0;
+  if (!va_to_pa(s->XPR[(insn >> 15) & 31], &pa)) return a;
+  a.addr = pa; a.va = s->XPR[(insn >> 15) & 31]; a.rs2 = s->XPR[(insn >> 20) & 31]; a.size = w == 3 ? 8 : 4;
   char *h = g_mem->addr_to_mem(a.addr);
   if (!h) return a;
   memcpy(&a.mem, h, a.size);
@@ -324,7 +351,7 @@ bool atom_fix(const AtomPre &a, uint32_t insn, bool rd_en, int rd, uint64_t wdat
       if (!g->sst.empty()) g->sst.pop_back();
     } else {                                             // do it on Spike
       memcpy(h, &a.rs2, a.size);
-      g->sst.push_back({a.addr, a.rs2 & (a.size == 4 ? 0xffffffffull : ~0ull), a.size, s->pc, insn});
+      g->sst.push_back({a.va, a.rs2 & (a.size == 4 ? 0xffffffffull : ~0ull), a.size, s->pc, insn});
     }
     s->XPR.write(rd, wdata);
     return true;
@@ -441,15 +468,16 @@ bool cosim_commit(int hart, uint64_t pc, uint32_t insn, bool rvc, bool rd_en, bo
       s->log_mem_read.size() == 1 && s->log_mem_write.empty()) {
     reg_t va = std::get<0>(s->log_mem_read[0]);
     unsigned sz = std::get<2>(s->log_mem_read[0]);
-    bool bare = s->prv == PRV_M || get_field(s->satp->read(), SATP64_MODE) == SATP_MODE_OFF;
-    if (bare && !sh_load_ok(va, sz, wdata) && getenv("KZ_SH_DEBUG")) {
-      auto it = g_shadow.find(va & ~7ull);
+    uint64_t pa = 0;
+    bool bare = va_to_pa(va, &pa);
+    if (bare && !sh_load_ok(pa, sz, wdata) && getenv("KZ_SH_DEBUG")) {
+      auto it = g_shadow.find(pa & ~7ull);
       fprintf(stderr, "[cosim] shared load va=0x%llx size=%u at cycle %llu; history:", (unsigned long long)va, sz,
               (unsigned long long)cosim_cycle);
       if (it != g_shadow.end()) for (auto &e : it->second) fprintf(stderr, " (%llu: 0x%llx)", (unsigned long long)e.cyc, (unsigned long long)e.v);
       fprintf(stderr, "\n");
     }
-    if (bare && sh_load_ok(va, sz, wdata)) {
+    if (bare && sh_load_ok(pa, sz, wdata)) {
       if (rd_fp) { freg_t f; f.v[0] = wdata; f.v[1] = ~(uint64_t)0; s->FPR.write(rd, f); }
       else s->XPR.write(rd, wdata);
       g_nshared++;

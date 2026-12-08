@@ -835,7 +835,10 @@ module kz_dcache
           end
         end
         if (inst)
-          for (int k = 0; k < 2; k++) if (set_of(wcl_n[k]) == inst_set) wcv_n[k] = 1'b0;
+          // (the entry's line BEFORE this cycle, as the original non-blocking
+          // code did: a slot just overwritten by a learnt line is still
+          // dropped if its old line was in the installed set)
+          for (int k = 0; k < 2; k++) if (set_of(wc_l[k]) == inst_set) wcv_n[k] = 1'b0;
       end
 
       // ---- replacement / prefetch-usefulness on load hits
