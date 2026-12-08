@@ -19,6 +19,7 @@ variant runs the same lock-step regression against Spike.
 | `ITLB_N` `DTLB_N` | ≥ 1 | TLB entries |
 | `IC_MSHR` `DC_MSHR` `L2_MSHR` | 1-16 (I$), 2-16 | outstanding misses (≤ 16: 4-bit request id) |
 | `HAS_L2` `L2_SETS` `L2_WAYS` | 0 / 1, powers of two | L2 present (0: no L2 logic, L1s on DRAM) and its geometry |
+| `NUM_HARTS` | 1..16 (tested: 1, 2, 4) | cores; more than one builds the coherent caches (coherent L2, MESI L1 D$), see [Multicore](multicore.md) |
 | `HAS_IPF` `HAS_DPF` `DC_PF_ENT` | 0 / 1, entries | I$ prefetcher, D$ stride prefetcher and its table |
 | `HAS_M` `HAS_A` `HAS_F` `HAS_D` `HAS_C` | 0 / 1 (D needs F) | ISA extensions: a disabled one is not built and its instructions trap as illegal; `misa` reports the implemented set |
 | `HAS_ZBA` `HAS_ZBB` `HAS_ZBS` | 0 / 1 | bit-manipulation extensions (`misa.B` when all three are present) |

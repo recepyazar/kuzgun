@@ -19,6 +19,7 @@ karşı aynı lock-step regresyonunu çalıştırır.
 | `ITLB_N` `DTLB_N` | ≥ 1 | TLB girdileri |
 | `IC_MSHR` `DC_MSHR` `L2_MSHR` | 1-16 (I$), 2-16 | bekleyen miss'ler (≤ 16: 4 bitlik istek kimliği) |
 | `HAS_L2` `L2_SETS` `L2_WAYS` | 0 / 1, ikinin kuvvetleri | L2 var mı (0: L2 mantığı yok, L1'ler doğrudan DRAM'de) ve geometrisi |
+| `NUM_HARTS` | 1..16 (denenen: 1, 2, 4) | çekirdek sayısı; birden fazlası tutarlı önbellekleri (tutarlı L2, MESI L1 D$) derler, bkz. [Çok çekirdek](multicore.md) |
 | `HAS_IPF` `HAS_DPF` `DC_PF_ENT` | 0 / 1, girdiler | I$ prefetcher'ı, D$ stride prefetcher'ı ve tablosu |
 | `HAS_M` `HAS_A` `HAS_F` `HAS_D` `HAS_C` | 0 / 1 (D, F'yi gerektirir) | ISA uzantıları: kapalı olan derlenmez, komutları illegal trap verir; `misa` uygulanan kümeyi gösterir |
 | `HAS_ZBA` `HAS_ZBB` `HAS_ZBS` | 0 / 1 | bit işleme uzantıları (üçü birden varsa `misa.B`) |

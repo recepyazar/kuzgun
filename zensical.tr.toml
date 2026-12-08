@@ -16,6 +16,7 @@ nav = [
     { "Pipeline" = "PIPELINE.md" },
     { "Bir komutun yolculuğu" = "walkthrough.md" },
     { "Yapılandırma" = "configuration.md" },
+    { "Çok çekirdek" = "multicore.md" },
   ] },
   { "Doğrulama" = "VERIFICATION.md" },
   { "Sonuçlar" = "results.md" },
