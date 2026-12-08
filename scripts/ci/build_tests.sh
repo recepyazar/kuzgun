@@ -11,6 +11,11 @@ cd "$HERE"
 mkdir -p build
 SRC=tools/src
 scripts/build_isa_tests.sh "$SRC/riscv-tests" build/isa > build/isa.build.log 2>&1 || { tail -20 build/isa.build.log; exit 1; }
+# the same suites compiled for rv64imac (no F/D/B in the code itself), so that
+# MIN / TINY-like configurations run them meaningfully; the virtual-memory
+# environment needs F, so physical-memory tests only
+MARCH=rv64imac MABI=lp64 P_SUITES="rv64ui rv64um rv64ua rv64uc rv64mi rv64si" V_SUITES="" \
+  scripts/build_isa_tests.sh "$SRC/riscv-tests" build/isa_imac > build/isa_imac.build.log 2>&1 || { tail -20 build/isa_imac.build.log; exit 1; }
 python3 scripts/build_arch_tests.py "$SRC/riscv-arch-test" build/arch > build/arch.build.log 2>&1 || { tail -20 build/arch.build.log; exit 1; }
 scripts/build_bench.sh "$SRC/riscv-tests" build/bench "$SRC/coremark" > build/bench.build.log 2>&1
 mkdir -p build/bench_cs
@@ -25,6 +30,6 @@ for n in 2 4; do
   CM_ITER=3 scripts/build_mh_bench.sh "$SRC/coremark" build/mh_bench$n $n > build/mh_bench$n.build.log 2>&1 || echo "build fail: mh_bench$n"
 done
 grep -h "build fail" build/*.build.log || true
-printf "isa %s, arch %s, bench_cs %s, membench %s, directed %s\n" \
-  "$(ls build/isa | grep -vc '^\.')" "$(ls build/arch/elf | wc -l)" "$(ls build/bench_cs | wc -l)" \
+printf "isa %s, isa_imac %s, arch %s, bench_cs %s, membench %s, directed %s\n" \
+  "$(ls build/isa | grep -vc '^\.')" "$(ls build/isa_imac | grep -vc '^\.')" "$(ls build/arch/elf | wc -l)" "$(ls build/bench_cs | wc -l)" \
   "$(ls build/membench/*.riscv | wc -l)" "$(ls build/directed | grep -vc '\.')"

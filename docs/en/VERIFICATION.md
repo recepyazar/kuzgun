@@ -91,7 +91,10 @@ locally with `scripts/ci/run.sh <job>`.
   * 6 fuzz and 3 memory-system stress shards of 5 h each, 1 X-randomised
     stress shard
   * the configuration matrix (`scripts/cfg/phase2.lst` + `phase3.lst`),
-    one configuration per job
+    one configuration per job; besides the default ISA tests (built for
+    rv64gc + Zba/Zbb/Zbs) it runs them built for rv64imac (`build/isa_imac`,
+    physical-memory tests only), so configurations without F / D / B are
+    checked on code they can execute
   * Linux built from source (Linux 6.6 + OpenSBI 1.5.1, cached), its boot,
     the user-space tests and the busybox self-test
     (`sw/linux/bb_selftest.sh`), all in lock-step

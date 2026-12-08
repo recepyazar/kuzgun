@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - run: scripts/ci/build_tests.sh
-      - run: tar cf tests.tar build/isa build/arch/elf build/bench build/bench_cs build/membench build/directed
+      - run: tar cf tests.tar build/isa build/isa_imac build/arch/elf build/bench build/bench_cs build/membench build/directed
       - uses: actions/upload-artifact@v7
         with: { name: tests, path: tests.tar, retention-days: 3 }
 
