@@ -47,6 +47,6 @@ one() {
   fi
 }
 export -f one; export SIM NH OUT HERE
-: > "$OUT/results.txt"
+touch "$OUT/results.txt"   # (appends: CI campaigns call this repeatedly)
 seq "$S0" $((S0 + N - 1)) | xargs -P "${JOBS:-2}" -I{} bash -c 'one {}'
 echo "fuzz_mh ($NH harts): PASS=$(grep -c ^PASS "$OUT/results.txt") SLOW=$(grep -c ^SLOW "$OUT/results.txt") HUNG=$(grep -c ^HUNG "$OUT/results.txt") FAIL=$(grep -c ^FAIL "$OUT/results.txt") ($OUT/results.txt)"

@@ -145,6 +145,40 @@ case $JOB in
       bad "$JOB (rc=$rc): $(grep -m1 -E 'MISMATCH|FAIL|TIMEOUT|panic' "$OUTD/run.log" | cut -c1-200)"
     fi
     ;;
+  # ---- multicore (NUM_HARTS = n, coherent caches)
+  mh)
+    n=$1; S=$(make -s simpath CFG=2W DEFS="-DKZ_NUM_HARTS=$n"); B=build/mh_bench$n
+    for t in mh_basic mh_share mh_smc mh_amo; do
+      out=$(timeout 3600 "$S" +elf="build/mh/${t}_h$n" +cosim +quiet +max-cycles=20000000 2>&1)
+      if [[ $out == *": PASS"* && $out != *MISMATCH* ]]; then good "$t ($n harts, lock-step): $(grep -o 'loads that took.*' <<< "$out")"
+      else bad "$t ($n harts): $(grep -m1 -E 'MISMATCH|FAIL|TIMEOUT' <<< "$out" | cut -c1-200)"; fi
+    done
+    for b in stress coremark; do
+      elfs=""; for h in $(seq 0 $((n - 1))); do elfs+=" +elf-hart=$B/${b}_$h"; done
+      out=$(timeout 7200 "$S" $elfs +cosim +uart-quiet +max-cycles=80000000 2>&1)
+      if [[ $out == *": PASS"* && $out != *MISMATCH* ]]; then good "$b copies ($n harts, lock-step): $(grep -m1 'all harts' <<< "$out" | sed 's/.*all harts: //')"
+      else bad "$b copies ($n harts): $(grep -m1 -E 'MISMATCH|FAIL|TIMEOUT|word' <<< "$out" | cut -c1-200)"; fi
+    done
+    ;;
+  fuzz-mh)
+    n=$1; S=$(realpath "$(make -s simpath CFG=2W DEFS="-DKZ_NUM_HARTS=$n")")
+    SEED_BASE=$((SEED_BASE + $2 * 10000 + 7000))
+    export OUT=$OUTD/fuzz_mh
+    campaign "$3" 10 scripts/fuzz_mh.sh "$S" "$n"
+    p=$(grep -c ^PASS "$OUT/results.txt"); sl=$(grep -c ^SLOW "$OUT/results.txt"); f=$(grep -c ^FAIL "$OUT/results.txt")
+    hg=$(grep -c ^HUNG "$OUT/results.txt")
+    r="multi-hart fuzz ($n harts) shard $2: PASS=$p SLOW=$sl HUNG=$hg FAIL=$f (seeds from $SEED_BASE)"
+    [ "$f$hg" = 00 ] && good "$r" || { bad "$r"; grep -E '^(FAIL|HUNG)' "$OUT/results.txt" | head -5 | cut -c1-300 | sed 's/^/      /' | tee -a "$SUM"; }
+    ;;
+  linux-smp-boot)
+    S=$(make -s simpath CFG=2W DEFS="-DKZ_NUM_HARTS=2")
+    timeout 20000 "$S" +elf="${FW_SMP:-$HERE/build_linux_smp/fw_payload.elf}" +dtb=sw/linux/kuzgun_smp2.dtb +cosim +finish-any \
+      +max-cycles=600000000 > "$OUTD/boot.log" 2>&1
+    rc=$?
+    if grep -q "Brought up 1 node, 2 CPUs" "$OUTD/boot.log" && grep -q ": PASS" "$OUTD/boot.log" && ! grep -q MISMATCH "$OUTD/boot.log"; then
+      good "SMP Linux boot (2 harts, lock-step): $(grep -o 'loads that took.*' "$OUTD/boot.log")"
+    else bad "SMP Linux boot (rc=$rc): $(grep -m1 -E 'MISMATCH|TIMEOUT|FAIL|panic' "$OUTD/boot.log" | cut -c1-200)"; fi
+    ;;
   *) echo "unknown job: $JOB"; exit 2 ;;
 esac
 exit $fail
