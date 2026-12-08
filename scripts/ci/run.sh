@@ -149,7 +149,7 @@ case $JOB in
   mh)
     n=$1; S=$(make -s simpath CFG=2W DEFS="-DKZ_NUM_HARTS=$n"); B=build/mh_bench$n
     for t in mh_basic mh_share mh_smc mh_amo; do
-      out=$(timeout 3600 "$S" +elf="build/mh/${t}_h$n" +cosim +quiet +max-cycles=20000000 2>&1)
+      out=$(timeout 3600 "$S" +elf="build/mh/${t}_h$n" +cosim +max-cycles=20000000 2>&1)
       if [[ $out == *": PASS"* && $out != *MISMATCH* ]]; then good "$t ($n harts, lock-step): $(grep -o 'loads that took.*' <<< "$out")"
       else bad "$t ($n harts): $(grep -m1 -E 'MISMATCH|FAIL|TIMEOUT' <<< "$out" | cut -c1-200)"; fi
     done
