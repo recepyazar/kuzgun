@@ -7,6 +7,7 @@ Kuzgun boots OpenSBI 1.5.1 and Linux 6.6 in simulation.  Four ways to run it:
 | Boot test (non-interactive `/init`) | `+dtb=sw/linux/kuzgun.dtb` | powers off by itself |
 | User-space stress tests | `+dtb=build/utest/utest.dtb +load=build/utest/utest.cpio@0x8f000000` | prints `[utest] ALL PASS`, powers off |
 | busybox shell | `+dtb=build/busybox/busybox.dtb +load=build/busybox/busybox.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` |
+| busybox shell on `ttyS0` (UART interrupts through the PLIC) | `+dtb=build/busybox/busybox_plic.dtb +load=build/busybox/busybox_plic.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` |
 | busybox self-test | `+dtb=build/busybox/busybox_test.dtb +load=build/busybox/busybox_test.cpio@0x8f000000 +fast-idle` | prints `BBTEST: PASS`, powers off |
 | Minimal shell (kush) | `+dtb=build/utest/kush.dtb +load=build/utest/kush.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` or Ctrl-C |
 
@@ -35,7 +36,11 @@ whole run is 54.8 M cycles, of which 20.4 M are idle in WFI (mostly the
 0.2 s sleep before power-off), so the busy IPC is 1.14 (39.3 M instructions).
 Full log with UART cycle stamps, cache statistics and the top-down breakdown
 in [docs/linux_boot.log](linux_boot.log).  The console is
-`hvc0` (SBI); the 16550 is also probed as `ttyS0` but has no interrupt line.
+`hvc0` (SBI); the 16550 is also probed as `ttyS0`.  With
+`sw/linux/kuzgun_plic.dts` (and `kuzgun_smp2_plic.dts` /
+`kuzgun_smp4_plic.dts`) the device tree describes the PLIC and the UART's
+interrupt line, and the console is `ttyS0` driven by interrupts (the
+`busybox_plic` initrd runs its shell there).
 
 ## busybox
 
@@ -100,7 +105,9 @@ Commands: `help`, `echo` (with `>` / `>>`), `pwd`, `cd`, `ls [dir]`,
 
 * `+uart-rx`: the 16550 model gets a one-byte receive register filled from
   standard input (Enter is sent as CR).  OpenSBI and the `hvc0` console poll
-  it; there is no UART interrupt.
+  it; with the PLIC device trees the `ttyS0` driver takes it on the receive
+  interrupt.  Characters that arrive before a driver reads them overwrite
+  each other (one-byte register).
 * `+fast-idle`: while the core waits in WFI with nothing to do, the CLINT's
   `mtime` jumps to `mtimecmp` (at most 1 s ahead).  Software only sees time
   passing faster; a typed command answers in a few seconds of wall time

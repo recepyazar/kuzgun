@@ -7,6 +7,7 @@ Kuzgun simülasyonda OpenSBI 1.5.1 ve Linux 6.6 boot eder.  Dört çalıştırma
 | Boot testi (etkileşimsiz `/init`) | `+dtb=sw/linux/kuzgun.dtb` | kendiliğinden kapanır |
 | Kullanıcı alanı stres testleri | `+dtb=build/utest/utest.dtb +load=build/utest/utest.cpio@0x8f000000` | `[utest] ALL PASS` yazar, kapanır |
 | busybox kabuğu | `+dtb=build/busybox/busybox.dtb +load=build/busybox/busybox.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` |
+| `ttyS0` üzerinde busybox kabuğu (UART kesmeleri PLIC üzerinden) | `+dtb=build/busybox/busybox_plic.dtb +load=build/busybox/busybox_plic.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` |
 | busybox self-test | `+dtb=build/busybox/busybox_test.dtb +load=build/busybox/busybox_test.cpio@0x8f000000 +fast-idle` | `BBTEST: PASS` yazar, kapanır |
 | Küçük kabuk (kush) | `+dtb=build/utest/kush.dtb +load=build/utest/kush.cpio@0x8f000000 +uart-rx +fast-idle` | `poweroff` ya da Ctrl-C |
 
@@ -36,7 +37,10 @@ tüm çalıştırma 54.8 M çevrimdir, bunun 20.4 M'si WFI'da boşta geçer (ço
 kapanmadan önceki 0.2 s'lik uyku), dolayısıyla meşgul IPC 1.14'tür (39.3 M
 komut).  UART çevrim damgaları, cache istatistikleri ve top-down dökümüyle
 tam log: [docs/linux_boot.log](linux_boot.log).  Konsol `hvc0`'dır (SBI);
-16550 de `ttyS0` olarak algılanır ama interrupt hattı yoktur.
+16550 de `ttyS0` olarak algılanır.  `sw/linux/kuzgun_plic.dts` (ve
+`kuzgun_smp2_plic.dts` / `kuzgun_smp4_plic.dts`) ile device tree PLIC'i ve
+UART'ın kesme hattını tanımlar; konsol kesmeyle çalışan `ttyS0` olur
+(`busybox_plic` initrd'si kabuğunu orada açar).
 
 ## busybox
 
@@ -101,7 +105,9 @@ Komutlar: `help`, `echo` (`>` / `>>` ile), `pwd`, `cd`, `ls [dir]`,
 
 * `+uart-rx`: 16550 modeline standart girdiden doldurulan bir baytlık bir
   alma register'ı eklenir (Enter, CR olarak gönderilir).  OpenSBI ve `hvc0`
-  konsolu bunu yoklar (poll); UART interrupt'ı yoktur.
+  konsolu bunu yoklar (poll); PLIC'li device tree'lerde `ttyS0` sürücüsü onu
+  alma kesmesiyle alır.  Bir sürücü okumadan gelen karakterler birbirinin
+  üzerine yazılır (tek baytlık register).
 * `+fast-idle`: çekirdek yapacak işi olmadan WFI'da beklerken CLINT'in
   `mtime`'ı `mtimecmp`'ye atlar (en fazla 1 s ileri).  Yazılım yalnızca
   zamanın daha hızlı aktığını görür; yazılan bir komut dakikalar yerine

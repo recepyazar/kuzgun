@@ -190,6 +190,10 @@ bool csr_override(unsigned c) {
          c == 0xf12 || c == 0xf13;                                      // marchid, mimpid
 }
 bool is_load(uint32_t insn) {
+  if ((insn & 3) != 3) {                  // RVC: c.fld / c.lw / c.ld, c.fldsp / c.lwsp / c.ldsp
+    unsigned q = insn & 3, f3 = (insn >> 13) & 7;
+    return (q == 0 || q == 2) && f3 >= 1 && f3 <= 3;
+  }
   unsigned op = insn & 0x7f;
   return op == 0x03 || op == 0x07 || op == 0x2f;
 }

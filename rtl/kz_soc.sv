@@ -1,6 +1,7 @@
 // ============================================================================
 // Simulation SoC: NUM_HARTS cores + memory subsystem (L2 + DRAM model) +
-// CLINT (per-hart msip / mtimecmp) + UART (16550 subset) + PLIC stub.
+// CLINT (per-hart msip / mtimecmp) + UART (16550 subset, RX / THRE
+// interrupts) + PLIC (M and S context per hart).
 // The dbg_st_* and perf_* ports show hart 0; every hart's stores also go to
 // the testbench through kz_trace_store (lock-step store checking).
 // ============================================================================
@@ -38,6 +39,7 @@ module kz_soc
   io_req_t      io_req [NH];
   io_rsp_t      io_rsp [NH];
   logic         mtip [NH], msip [NH];
+  logic         meip [NH], seip [NH];   // PLIC: M / S external interrupt
   logic         wfi_wait [NH];  // hart idles in WFI
   logic         fast_idle;    // +fast-idle: jump mtime to the next mtimecmp while every hart idles
   logic [63:0]  mtime, mtimecmp [NH];
@@ -114,7 +116,7 @@ module kz_soc
       .dc_a(dca[h]), .dc_a_rdy(dca_rdy[h]), .dc_b(dcb[h]), .dc_b_rdy(dcb_rdy[h]), .dc_c(dcc[h]),
       .dc_c_rdy(dcc_rdy[h]), .dc_d(dcd[h]), .dc_d_rdy(dcd_rdy[h]), .dc_e(dce[h]), .dc_e_rdy(dce_rdy[h]),
       .io_req(io_req[h]), .io_rsp(io_rsp[h]),
-      .mtip(mtip[h]), .msip(msip[h]), .meip(1'b0), .seip(1'b0), .mtime, .hartid(HID_W'(h)),
+      .mtip(mtip[h]), .msip(msip[h]), .meip(meip[h]), .seip(seip[h]), .mtime, .hartid(HID_W'(h)),
       .dbg_st_valid(st_v[h]), .dbg_st_addr(st_a[h]), .dbg_st_data(st_d[h]), .dbg_st_mask(st_m[h]),
       .wfi_wait(wfi_wait[h]), .perf(perf[h])
     );
@@ -145,6 +147,8 @@ module kz_soc
   logic [15:0] rtc_div;
   logic [7:0]  u_dll, u_dlm, u_ier, u_lcr, u_mcr, u_scr;
   logic        u_rx_v;                 // receive holding register full (LSR.DR)
+  logic        u_thre;                 // THR-empty interrupt pending (TX is instant)
+  logic        u_irq;                  // UART interrupt line (PLIC source 1)
   logic [7:0]  u_rx_d;
   logic [11:0] u_rx_poll;              // ask the testbench for input every 4096 cycles
   logic        io_pend;
@@ -183,7 +187,7 @@ module kz_soc
       mtime <= '0; rtc_div <= '0; io_pend <= 1'b0; io_rd <= '0; io_rr <= '0; io_ph <= '0;
       for (int h = 0; h < NH; h++) begin mtimecmp[h] <= '1; msip[h] <= 1'b0; end
       u_dll <= '0; u_dlm <= '0; u_ier <= '0; u_lcr <= '0; u_mcr <= '0; u_scr <= '0;
-      u_rx_v <= 1'b0; u_rx_d <= '0; u_rx_poll <= '0;
+      u_rx_v <= 1'b0; u_rx_d <= '0; u_rx_poll <= '0; u_thre <= 1'b0;
     end else begin
       rtc_div <= rtc_div + 1'b1;
       if (rtc_div == 16'(RTC_DIV - 1)) begin rtc_div <= '0; mtime <= mtime + 1; end
@@ -228,13 +232,18 @@ module kz_soc
           end else if ({a[15:3], 3'b000} == 16'hBFF8) begin
             rdv = mtime; if (io_q.we) mtime <= (mtime & ~bm) | (wd & bm);
           end
+        end else if (a >= PLIC_BASE && a < PLIC_BASE + PLIC_SIZE) begin
+          rdv = pl_rd;                         // (state: the PLIC block below)
         end else if (a >= TEST_BASE && a < TEST_BASE + TEST_SIZE) begin
           // sifive,test0: 0x5555 pass/poweroff, (code<<16)|0x3333 fail, 0x7777 reset
           if (io_q.we && a[11:3] == '0 && io_q.mask[0]) kz_finish(int'(io_h), int'(wd[31:0]), perf[io_h].cycles, perf[io_h].instret);
         end else if (a >= UART_BASE && a < UART_BASE + UART_SIZE) begin
           // 16550 register file (byte registers at offsets 0..7): TX, and a
-          // one-byte receive register fed from the testbench (+uart-rx);
-          // no interrupts (consoles poll LSR).
+          // one-byte receive register fed from the testbench (+uart-rx).
+          // Interrupts (IER): received data (bit 0) and THR empty (bit 1;
+          // TX is instant, so the THR is empty again right after a write:
+          // pending after each write and when bit 1 gets set, cleared by an
+          // IIR read that reports it).
           for (int b = 0; b < 8; b++) begin
             if (io_q.mask[b]) begin
               logic [2:0] r;
@@ -246,11 +255,18 @@ module kz_soc
               v = '0;
               unique case (r)
                 3'd0: begin v = dlab ? u_dll : u_rx_d;
-                            if (io_q.we) begin if (dlab) u_dll <= w; else kz_uart_putc(w); end
+                            if (io_q.we) begin if (dlab) u_dll <= w; else begin kz_uart_putc(w); u_thre <= 1'b1; end end
                             else if (!dlab) u_rx_v <= 1'b0; end         // RBR read pops
                 3'd1: begin v = dlab ? u_dlm : u_ier;
-                            if (io_q.we) begin if (dlab) u_dlm <= w; else u_ier <= w & 8'h0F; end end
-                3'd2: v = 8'hC1;                       // IIR: FIFOs enabled, no interrupt
+                            if (io_q.we) begin
+                              if (dlab) u_dlm <= w;
+                              else begin u_ier <= w & 8'h0F; if (w[1] && !u_ier[1]) u_thre <= 1'b1; end
+                            end end
+                3'd2: begin                            // IIR (FIFOs enabled): RX data > THR empty > none
+                        if (u_ier[0] && u_rx_v)       v = 8'hC4;
+                        else if (u_ier[1] && u_thre) begin v = 8'hC2; if (!io_q.we) u_thre <= 1'b0; end
+                        else                          v = 8'hC1;
+                      end
                 3'd3: begin v = u_lcr; if (io_q.we) u_lcr <= w; end
                 3'd4: begin v = u_mcr; if (io_q.we) u_mcr <= w & 8'h1F; end
                 3'd5: v = {7'h30, u_rx_v};              // LSR: THR empty, TX idle, DR
@@ -266,4 +282,132 @@ module kz_soc
       end
     end
   end
+  // ------------------------------------------------------------------ PLIC
+  // SiFive layout: priority 0x0 + 4 id, pending 0x1000, enables 0x2000 +
+  // 0x80 ctx, threshold / claim-complete 0x200000 + 0x1000 ctx; context 2h
+  // is hart h's M mode, 2h + 1 its S mode.  PL_NS - 1 sources (id 0 is
+  // none), 3-bit priorities (0 never interrupts); level-triggered gateways:
+  // a source pends while its line is high and it is neither pending nor
+  // claimed; claim returns the enabled pending source of highest priority
+  // (lowest id on a tie) and clears its pending bit; complete re-arms it.
+  // Sources: 1 = UART.
+  localparam int PL_NS = 8;
+  localparam int PL_NC = 2 * NH;
+  logic [2:0]       pl_prio [PL_NS];
+  logic [PL_NS-1:0] pl_ip, pl_busy, pl_src;
+  logic [PL_NS-1:0] pl_en [PL_NC];
+  logic [2:0]       pl_thr [PL_NC];
+  logic [63:0]      pl_rd;
+  logic [31:0]      pl_off [2];            // offset of the low / high word of the access
+  logic             pl_hit;
+
+  assign u_irq  = (u_ier[0] && u_rx_v) || (u_ier[1] && u_thre);
+  assign pl_src = {{(PL_NS - 2){1'b0}}, u_irq, 1'b0};
+
+  // the enabled pending source of highest priority of context c (0: none)
+  function automatic logic [2:0] pl_best(input int c);
+    logic [2:0] best, bp;
+    best = '0; bp = '0;
+    for (int i = 1; i < PL_NS; i++)
+      if (pl_ip[i] && pl_en[c][i] && pl_prio[i] > bp) begin best = 3'(i); bp = pl_prio[i]; end
+    return best;
+  endfunction
+
+  for (genvar h = 0; h < NH; h++) begin : g_eip
+    logic [2:0] bm, bs;
+    assign bm = pl_best(2 * h);
+    assign bs = pl_best(2 * h + 1);
+    assign meip[h] = bm != '0 && pl_prio[bm] > pl_thr[2 * h];
+    assign seip[h] = bs != '0 && pl_prio[bs] > pl_thr[2 * h + 1];
+  end
+
+  always_comb begin
+    logic [63:0] a;
+    a = {8'd0, io_q.addr};
+    pl_hit = io_gnt && a >= PLIC_BASE && a < PLIC_BASE + PLIC_SIZE;
+    pl_rd  = '0;
+    for (int l = 0; l < 2; l++) begin
+      logic [31:0] o, v;
+      int c;
+      o = 32'(a - PLIC_BASE) + 32'(4 * l);
+      pl_off[l] = o;
+      v = '0;
+      if (o < 32'h1000) begin
+        if (o[11:2] < PL_NS) v = 32'(pl_prio[o[11:2]]);
+      end else if (o == 32'h1000) begin
+        v = 32'(pl_ip);
+      end else if (o >= 32'h2000 && o < 32'h200000) begin
+        c = int'((o - 32'h2000) >> 7);
+        if (c < PL_NC && o[6:2] == '0) v = 32'(pl_en[c]);
+      end else if (o >= 32'h200000) begin
+        c = int'((o - 32'h200000) >> 12);
+        if (c < PL_NC) begin
+          if (o[11:0] == 12'h000) v = 32'(pl_thr[c]);
+          if (o[11:0] == 12'h004) v = 32'(pl_best(c));
+        end
+      end
+      pl_rd[32*l +: 32] = v;
+    end
+  end
+
+  // next state on local copies, every array registered once
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      pl_ip <= '0; pl_busy <= '0;
+      for (int i = 0; i < PL_NS; i++) pl_prio[i] <= '0;
+      for (int c = 0; c < PL_NC; c++) begin pl_en[c] <= '0; pl_thr[c] <= '0; end
+    end else begin
+      logic [2:0]       prio [PL_NS];
+      logic [PL_NS-1:0] ip, busy;
+      logic [PL_NS-1:0] en [PL_NC];
+      logic [2:0]       thr [PL_NC];
+      prio = pl_prio; ip = pl_ip; busy = pl_busy; en = pl_en; thr = pl_thr;
+      if (pl_hit) begin
+        for (int l = 0; l < 2; l++) begin
+          if (io_q.mask[4 * l]) begin
+            logic [31:0] o, w;
+            int c;
+            o = pl_off[l];
+            w = io_q.wdata[32*l +: 32];
+            if (o < 32'h1000) begin
+              if (io_q.we && o[11:2] < PL_NS && o[11:2] != 0) prio[o[11:2]] = w[2:0];
+            end else if (o >= 32'h2000 && o < 32'h200000) begin
+              c = int'((o - 32'h2000) >> 7);
+              if (io_q.we && c < PL_NC && o[6:2] == '0) en[c] = w[PL_NS-1:0] & ~PL_NS'(1);
+            end else if (o >= 32'h200000) begin
+              c = int'((o - 32'h200000) >> 12);
+              if (c < PL_NC) begin
+                if (o[11:0] == 12'h000 && io_q.we) thr[c] = w[2:0];
+                if (o[11:0] == 12'h004) begin
+                  if (io_q.we) begin                 // complete
+                    if (w < PL_NS) busy[w[2:0]] = 1'b0;
+                  end else begin                     // claim
+                    logic [2:0] id;
+                    id = pl_best(c);
+                    if (id != '0) begin ip[id] = 1'b0; busy[id] = 1'b1; end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+      // gateways (level-triggered)
+      for (int i = 1; i < PL_NS; i++)
+        if (pl_src[i] && !ip[i] && !busy[i]) ip[i] = 1'b1;
+      pl_prio <= prio; pl_ip <= ip; pl_busy <= busy; pl_en <= en; pl_thr <= thr;
+    end
+  end
+`ifdef KZ_PLIC_TRACE
+  longint unsigned ptr_cyc;
+  always_ff @(posedge clk) ptr_cyc <= rst_n ? ptr_cyc + 1 : 0;
+  always_ff @(posedge clk) if (rst_n && io_gnt) begin
+    if ({8'd0, io_q.addr} >= PLIC_BASE && {8'd0, io_q.addr} < PLIC_BASE + PLIC_SIZE)
+      $display("%0d PLIC h%0d we=%0d a=%h m=%h wd=%h rd=%h ip=%b busy=%b src=%b", ptr_cyc, io_h, io_q.we,
+               io_q.addr, io_q.mask, io_q.wdata, pl_rd, pl_ip, pl_busy, pl_src);
+    if ({8'd0, io_q.addr} >= UART_BASE && {8'd0, io_q.addr} < UART_BASE + UART_SIZE && !(io_q.we && io_q.mask[0]))
+      $display("%0d UART h%0d we=%0d a=%h m=%h wd=%h ier=%h thre=%0d rxv=%0d", ptr_cyc, io_h, io_q.we,
+               io_q.addr, io_q.mask, io_q.wdata, u_ier, u_thre, u_rx_v);
+  end
+`endif
 endmodule

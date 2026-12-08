@@ -153,6 +153,8 @@ kullanıcı alanına 61 M'de varır ve 85 M cycle'da kapanır
 
 - L2 dizileri davranışsal (henüz SRAM sarmalayıcılarında değil) ve L2 tek
   bankalı
-- PLIC yok: dış kesmeler hart başına yönlendirilmiyor
+- PLIC'in hart başına bir M ve bir S bağlamı var (UART alma ve gönderme
+  kesmeleri; UART'ı PLIC'te olan iki hart'lı SMP Linux lock-step'te boot
+  eder, `sw/linux/kuzgun_smp2_plic.dts`), ama şimdilik tek cihaz var
 - çok hart'lı derlemeler şimdilik yalnızca simülasyon için (ASIC top tek
   çekirdekli)

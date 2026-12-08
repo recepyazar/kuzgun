@@ -23,8 +23,9 @@ dir /proc 755 0 0
 dir /sys 755 0 0
 file /init $WORK/init 755 0 0
 EOF
-dtc -I dts -O dtb -o "$L/kuzgun.dtb" "$L/kuzgun.dts"
-dtc -I dts -O dtb -o "$L/kuzgun_smp2.dtb" "$L/kuzgun_smp2.dts"
+for d in kuzgun kuzgun_plic kuzgun_smp2 kuzgun_smp2_plic kuzgun_smp4 kuzgun_smp4_plic; do
+  dtc -I dts -O dtb -o "$L/$d.dtb" "$L/$d.dts"
+done
 
 # kernel: apply local backports (idempotent)
 for p in "$L"/patches/*.patch; do

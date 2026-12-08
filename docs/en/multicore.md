@@ -153,5 +153,8 @@ CPUs`), reaches user space at 61 M and powers off at 85 M cycles
 
 - the L2 arrays are behavioural (not on the SRAM wrappers yet) and the L2
   has one bank
-- no PLIC: external interrupts are not routed per hart
+- the PLIC has an M and an S context per hart (UART receive and
+  transmit interrupts; SMP Linux on two harts with the UART on the PLIC
+  boots in lock-step, `sw/linux/kuzgun_smp2_plic.dts`), but only one
+  device so far
 - multi-hart builds are simulation-only so far (the ASIC top is single-core)

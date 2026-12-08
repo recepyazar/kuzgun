@@ -35,7 +35,7 @@
 | Boot ROM | 0x0000_1000 | 60 KiB |
 | Test sonlandırıcı (sifive,test0) | 0x0010_0000 | 4 KiB |
 | CLINT | 0x0200_0000 | 768 KiB |
-| PLIC (ayrılmış) | 0x0C00_0000 | 64 MiB |
+| PLIC (hart başına M ve S bağlamı, 7 kaynak: 1 = UART) | 0x0C00_0000 | 64 MiB |
 | UART 16550 | 0x1000_0000 | 4 KiB |
 | DRAM | 0x8000_0000 | 256 MiB (model) |
 

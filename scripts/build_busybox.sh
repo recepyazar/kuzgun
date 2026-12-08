@@ -129,10 +129,12 @@ cp "$BB/busybox" "$OUT/busybox"
 # 4. /init and the cpios (busybox init, applet symlinks, kush, utest):
 #    busybox.cpio       interactive shell on the console
 #    busybox_test.cpio  runs sw/linux/bb_selftest.sh, prints BBTEST: PASS/FAIL, powers off
+#    busybox_plic.cpio  interactive shell on ttyS0 (16550 with interrupts through the
+#                       PLIC; DTB from sw/linux/kuzgun_plic.dts)
 CF="--target=riscv64-unknown-linux-gnu -march=rv64gc_zba_zbb_zbs -mabi=lp64d -O2 -static -nostdlib -ffreestanding -fno-stack-protector -fno-builtin -fuse-ld=lld"
 for p in kush utest; do clang $CF "$HERE/sw/linux/$p.c" -o "$OUT/$p"; done
 # applet list: busybox.links from the build
-for v in busybox busybox_test; do
+for v in busybox busybox_test busybox_plic; do
 python3 - "$OUT/$v.cpio" "$OUT" "$BB/busybox.links" "$v" "$HERE/sw/linux/bb_selftest.sh" <<'PY'
 import sys, os
 out, d, links, variant, selftest = sys.argv[1:6]
@@ -153,6 +155,7 @@ arc += ent("dev/console", 0o020600, rdev=(5, 1))
 arc += ent("dev/null", 0o020666, rdev=(1, 3))
 arc += ent("dev/zero", 0o020666, rdev=(1, 5))
 arc += ent("dev/hvc0", 0o020620, rdev=(229, 0))   # SBI console: the shell's controlling tty
+arc += ent("dev/ttyS0", 0o020620, rdev=(4, 64))   # 16550 (busybox_plic: the shell's tty)
 arc += ent("init", 0o120777, b"bin/busybox")
 arc += ent("bin/busybox", 0o100755, rd("busybox"))
 arc += ent("bin/kush", 0o100755, rd("kush"))
@@ -164,6 +167,7 @@ arc += ent("etc/hostname", 0o100644, b"kuzgun\n")
 arc += ent("etc/inittab", 0o100644,
            b"::sysinit:/bin/sh /etc/init.d/rcS\n" +
            (b"::sysinit:/bin/sh /etc/selftest.sh\n" if variant == "busybox_test" else
+            b"ttyS0::respawn:-/bin/sh\n" if variant == "busybox_plic" else
             b"hvc0::respawn:-/bin/sh\n") +
            b"::shutdown:/bin/umount -a -r\n")
 arc += ent("etc/selftest.sh", 0o100755, open(selftest, "rb").read())
@@ -187,7 +191,7 @@ PY
 SZ=$(stat -c %s "$OUT/$v.cpio")
 END=$(printf "0x%x" $((BASE + SZ)))
 sed "s#bootargs = \"\\([^\"]*\\)\";#bootargs = \"\\1 rdinit=/init\";\n    linux,initrd-start = <0x0 $BASE>;\n    linux,initrd-end = <0x0 $END>;#" \
-  "$HERE/sw/linux/kuzgun.dts" > "$OUT/$v.dts"
+  "$HERE/sw/linux/$([ $v = busybox_plic ] && echo kuzgun_plic || echo kuzgun).dts" > "$OUT/$v.dts"
 dtc -q -I dts -O dtb -o "$OUT/$v.dtb" "$OUT/$v.dts"
 echo "$v: initrd $SZ bytes at $BASE"
 done
