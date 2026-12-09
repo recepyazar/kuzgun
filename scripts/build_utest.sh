@@ -5,6 +5,9 @@
 #                                  stress tests, powers off at the end)
 #   <out>/kush.cpio  + kush.dtb    /init = sw/linux/kush.c (tiny interactive
 #                                  shell), /utest included
+#   <out>/par.cpio + par.dtb, par_smp2.dtb, par_smp4.dtb
+#                                  /init = sw/linux/par.c (parallel speed-up
+#                                  of 1, 2, 4 processes; SMP kernel for smp*)
 # run:   Vkz_soc +elf=<fw_payload.elf> +dtb=<out>/utest.dtb +load=<out>/utest.cpio@0x8f000000 [+cosim]
 #        Vkz_soc +elf=<fw_payload.elf> +dtb=<out>/kush.dtb +load=<out>/kush.cpio@0x8f000000 +uart-rx
 # usage: scripts/build_utest.sh <out dir>
@@ -12,7 +15,7 @@ set -e
 OUT=$(mkdir -p "${1:?out dir}" && cd "$1" && pwd)
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 BASE=0x8f000000
-for p in utest kush; do
+for p in utest kush par; do
   clang --target=riscv64-unknown-linux-gnu -march=rv64gc_zba_zbb_zbs -mabi=lp64d -O2 -static -nostdlib \
     -ffreestanding -fno-stack-protector -fno-builtin -fuse-ld=lld "$HERE/sw/linux/$p.c" -o "$OUT/$p"
 done
@@ -39,12 +42,14 @@ PY
 }
 mkcpio "$OUT/utest.cpio" "$OUT/utest"
 mkcpio "$OUT/kush.cpio" "$OUT/kush" "utest=$OUT/utest"
+mkcpio "$OUT/par.cpio" "$OUT/par"
 # device tree with the initrd range in /chosen
-for p in utest kush; do
+for v in utest:utest:kuzgun kush:kush:kuzgun par:par:kuzgun par:par_smp2:kuzgun_smp2 par:par_smp4:kuzgun_smp4; do
+  IFS=: read -r p d t <<< "$v"
   SZ=$(stat -c %s "$OUT/$p.cpio")
   END=$(printf "0x%x" $((BASE + SZ)))
   sed "s#bootargs = \"\\([^\"]*\\)\";#bootargs = \"\\1 rdinit=/init\";\n    linux,initrd-start = <0x0 $BASE>;\n    linux,initrd-end = <0x0 $END>;#" \
-    "$HERE/sw/linux/kuzgun.dts" > "$OUT/$p.dts"
-  dtc -q -I dts -O dtb -o "$OUT/$p.dtb" "$OUT/$p.dts"
-  echo "$p: initrd $SZ bytes at $BASE"
+    "$HERE/sw/linux/$t.dts" > "$OUT/$d.dts"
+  dtc -q -I dts -O dtb -o "$OUT/$d.dtb" "$OUT/$d.dts"
+  echo "$d: initrd $SZ bytes at $BASE"
 done

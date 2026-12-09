@@ -136,6 +136,23 @@ line is read and then written by one hart after another) was tried and
 dropped: the spinlock improved by 7 %, but harts polling a flag took the
 line from each other without writing it and ping-pong got 24 % slower.
 
+Parallel processes under SMP Linux (`sw/linux/par.c`, built by
+`scripts/build_utest.sh`: P processes run the same CPU-bound job, 1.6 M
+cycles each on private data; wall time from `CLOCK_MONOTONIC`, throughput
+relative to one process):
+
+| kernel on | P = 1 | P = 2 | P = 4 |
+|---|---|---|---|
+| 1 hart | 16.0 ms (1.00×) | 30.9 ms (1.03×) | 59.6 ms (1.07×) |
+| 2 harts | 16.3 ms (1.00×) | 18.0 ms (1.82×) | 39.6 ms (1.64×) |
+| 4 harts | 16.3 ms (1.00×) | 17.6 ms (1.85×) | 20.3 ms (3.20×) |
+
+The rest of the ideal speed-up goes to fork / exit / wait, the scheduler
+placing the children, and the time slices (four processes on two harts
+finish unevenly).  The kernel boot itself is serial and gets slower with
+more harts (secondary CPU bring-up, coherence misses on kernel data): user
+space at 31 M cycles on one hart, 44 M on two, 61 M on four.
+
 SMP Linux on two harts: OpenSBI picks a boot hart and Linux starts the other
 through SBI HSM (`smp: Brought up 1 node, 2 CPUs` at 22 M cycles), user space
 at 44 M, power-off at 68 M cycles.  The whole boot runs in lock-step: every

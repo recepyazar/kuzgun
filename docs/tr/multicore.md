@@ -137,6 +137,23 @@ sırayla okunup yazılıyorsa Get'e T ile cevap vermek) denendi ve bırakıldı:
 spinlock %7 iyileşti, ama bir bayrağı yoklayan hart'lar satırı yazmadan
 birbirinden aldı ve ping-pong %24 yavaşladı.
 
+SMP Linux altında paralel süreçler (`sw/linux/par.c`,
+`scripts/build_utest.sh` derler: P süreç aynı CPU yoğun işi koşar, her biri
+özel veri üzerinde 1.6 M cycle; duvar saati `CLOCK_MONOTONIC`'ten, verim tek
+sürece göre):
+
+| kernel | P = 1 | P = 2 | P = 4 |
+|---|---|---|---|
+| 1 hart | 16.0 ms (1.00×) | 30.9 ms (1.03×) | 59.6 ms (1.07×) |
+| 2 hart | 16.3 ms (1.00×) | 18.0 ms (1.82×) | 39.6 ms (1.64×) |
+| 4 hart | 16.3 ms (1.00×) | 17.6 ms (1.85×) | 20.3 ms (3.20×) |
+
+İdeal hızlanmanın kalanı fork / exit / wait'e, zamanlayıcının çocukları
+yerleştirmesine ve zaman dilimlerine gider (iki hart'ta dört süreç eşit
+bitmez).  Kernel boot'un kendisi seridir ve hart arttıkça yavaşlar (ikincil
+CPU'ların açılması, kernel verisinde coherence miss'leri): kullanıcı alanı
+tek hart'ta 31 M, ikide 44 M, dörtte 61 M cycle'da.
+
 İki hart'ta SMP Linux: OpenSBI bir boot hart'ı seçer, Linux diğerini SBI HSM
 ile başlatır (`smp: Brought up 1 node, 2 CPUs` 22 M cycle'da), kullanıcı alanı
 44 M'de, kapanış 68 M cycle'da.  Bütün boot lock-step'te koşar: iki hart'ın her
