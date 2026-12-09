@@ -144,10 +144,11 @@ hart's order and were accepted by the shared-memory check).  The busybox
 self-test and the user-space tests (`utest`) pass on two CPUs as well
 (144 M cycles).
 
-On four harts (without lock-step, which is slow with four Spike harts)
-the kernel brings up all CPUs at 39 M cycles (`smp: Brought up 1 node, 4
-CPUs`), reaches user space at 61 M and powers off at 85 M cycles
-(`sw/linux/kuzgun_smp4.dts`).
+On four harts the kernel brings up all CPUs at 39 M cycles (`smp: Brought
+up 1 node, 4 CPUs`), reaches user space at 61 M and powers off at 85 M
+cycles (`sw/linux/kuzgun_smp4.dts`), in lock-step as well: 72.7 M commits
+of the four harts and 12.8 M stores match Spike (440 loads took another
+hart's order).
 
 ## Limits
 

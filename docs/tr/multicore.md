@@ -144,10 +144,11 @@ commit'i Spike ile aynıdır (300 load / atomik diğer hart'ın sırasını gör
 paylaşımlı bellek kontrolünce kabul edildi).  busybox self-test'i ve kullanıcı
 alanı testleri (`utest`) de iki CPU'da geçer (144 M cycle).
 
-Dört hart'ta (lock-step olmadan; dört Spike hart'ıyla çok yavaş) kernel
-bütün CPU'ları 39 M cycle'da açar (`smp: Brought up 1 node, 4 CPUs`),
-kullanıcı alanına 61 M'de varır ve 85 M cycle'da kapanır
-(`sw/linux/kuzgun_smp4.dts`).
+Dört hart'ta kernel bütün CPU'ları 39 M cycle'da açar (`smp: Brought up 1
+node, 4 CPUs`), kullanıcı alanına 61 M'de varır ve 85 M cycle'da kapanır
+(`sw/linux/kuzgun_smp4.dts`); bu da lock-step'te: dört hart'ın 72.7 M
+commit'i ve 12.8 M store Spike ile aynı (440 load diğer bir hart'ın
+sırasını gördü).
 
 ## Sınırlar
 
