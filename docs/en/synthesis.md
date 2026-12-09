@@ -56,6 +56,37 @@ the simulation-only outputs) and `syn/asic/openlane_config.json` is the
 OpenLane 2 configuration (installed through Nix).  A full TINY run is work
 in progress: synthesis inside OpenLane with the arrays as flops is slow.
 
+### Caravel top
+
+`rtl/kz_caravel.sv` is the chip top for the Caravel user area
+(`user_project_wrapper` ports): one core (TINY for the chip), on-chip
+program / data SRAM at 0x8000_0000 and a one-line boot RAM at 0x1000, both
+written over Wishbone by the management SoC, which then sets `CTRL.run`;
+a line controller serves the I$ / D$ refills and writebacks in eight
+64-bit beats; CLINT; a 16550-subset UART on GPIO 16 (TX) / 17 (RX) with a
+16-byte TX FIFO (a THR write waits while it is full, so `printf` without
+polling loses nothing), 16x-oversampled RX and the interrupt on `meip`;
+the sifive,test0 finisher as a status register and pin.
+
+| Wishbone address | Register |
+|---|---|
+| 0x3000_0000 + n | program SRAM |
+| 0x3010_0000 + n | boot RAM (64 bytes) |
+| 0x3020_0000 | CTRL: bit 0 run (core out of reset) |
+| 0x3020_0004 | STATUS: bit 0 finished, the finisher's word |
+| 0x3020_0008 | RTC_DIV: cycles per `mtime` tick |
+
+`make sim-caravel CFG=TINY` builds it under `tb/kz_caravel_sim.sv`, which
+has `kz_soc`'s ports, so the usual testbench and plusargs work: the wrapper
+plays the management SoC (copies the boot ROM and the program over
+Wishbone, then sets run), decodes the UART TX pin into the console and
+drives the RX pin from `+uart-rx`.  On TINY the ISA tests (82 OK, the rest
+need A / S mode), CoreMark, Dhrystone and the other benchmarks run in
+lock-step with Spike, and a UART echo test takes its input on the RX pin
+and interrupt.  The simulation memory is 256 KiB (`KZ_CV_MEM_KB`; the
+bare-metal runtime puts the stack 128 KiB past the program); the chip's
+size comes with the SRAM macros.
+
 ## Vivado
 
 `syn/vivado/pack.sh` bundles the sources into `build/kuzgun_vivado.tar.gz`;

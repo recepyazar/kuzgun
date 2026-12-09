@@ -57,6 +57,36 @@ ile düz Verilog'a açar; `syn/asic/openlane_config.json` OpenLane 2
 konfigürasyonudur (Nix ile kurulur).  Tam bir TINY koşusu üzerinde
 çalışılıyor: diziler flop iken OpenLane içindeki sentez yavaş.
 
+### Caravel top
+
+`rtl/kz_caravel.sv`, Caravel kullanıcı alanı için çip top'udur
+(`user_project_wrapper` portları): bir çekirdek (çip için TINY), 0x8000_0000'da
+çip içi program / veri SRAM'i ve 0x1000'de bir satırlık boot RAM; ikisini de
+yönetim SoC'si Wishbone üzerinden yazar, sonra `CTRL.run`'ı kurar.  Bir satır
+denetleyicisi I$ / D$ dolum ve geri yazmalarını sekiz 64 bitlik vuruşla
+yapar; CLINT; GPIO 16 (TX) / 17 (RX) üzerinde 16 baytlık TX FIFO'lu 16550
+alt kümesi bir UART (FIFO doluyken THR yazması bekler, yoklama yapmayan
+`printf` karakter kaybetmez), 16x örneklemeli RX ve `meip` üzerinde kesme;
+sifive,test0 bitirici bir durum register'ı ve pin olarak.
+
+| Wishbone adresi | Register |
+|---|---|
+| 0x3000_0000 + n | program SRAM'i |
+| 0x3010_0000 + n | boot RAM (64 bayt) |
+| 0x3020_0000 | CTRL: bit 0 run (çekirdek reset'ten çıkar) |
+| 0x3020_0004 | STATUS: bit 0 bitti, bitiricinin word'ü |
+| 0x3020_0008 | RTC_DIV: `mtime` tick'i başına cycle |
+
+`make sim-caravel CFG=TINY` onu `tb/kz_caravel_sim.sv` altında derler; bu
+sarmalayıcının portları `kz_soc` ile aynıdır, yani bilinen testbench ve
+plusarg'lar çalışır: sarmalayıcı yönetim SoC'sini oynar (boot ROM'u ve
+programı Wishbone ile kopyalar, sonra run'ı kurar), UART TX pinini konsola
+çözer ve RX pinini `+uart-rx`'ten sürer.  TINY'de ISA testleri (82 OK,
+kalanı A / S modu ister), CoreMark, Dhrystone ve diğer benchmark'lar Spike
+ile lock-step'te koşar; bir UART yankı testi girdisini RX pini ve kesmesiyle
+alır.  Simülasyon belleği 256 KiB (`KZ_CV_MEM_KB`; bare-metal runtime stack'i
+programın 128 KiB ötesine koyar); çipteki boyut SRAM makrolarıyla gelir.
+
 ## Vivado
 
 `syn/vivado/pack.sh` kaynakları `build/kuzgun_vivado.tar.gz` içinde

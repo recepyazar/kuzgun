@@ -69,6 +69,18 @@ $(SIM): $(RTL_SRCS) $(FPU_SRCS) tb/tb_main.cpp tb/cosim_spike.cc tb/cosim_spike.
 	@mkdir -p $(BUILD)
 	$(VERILATOR) $(VFLAGS) $(FPU_SRCS) $(RTL_SRCS) $(TB_SRCS) -o Vkz_soc
 
+# Caravel top (rtl/kz_caravel.sv) under tb/kz_caravel_sim.sv, which has kz_soc's
+# ports: the same testbench and plusargs (make sim-caravel CFG=TINY)
+CV := $(BUILD)/cv_$(CFG_TAG)/Vkz_soc
+.PHONY: sim-caravel cvpath
+cvpath:
+	@echo $(CV)
+sim-caravel: $(CV)
+$(CV): $(RTL_SRCS) $(FPU_SRCS) rtl/kz_caravel.sv tb/kz_caravel_sim.sv tb/tb_main.cpp tb/cosim_spike.cc tb/cosim_spike.h
+	@mkdir -p $(BUILD)
+	$(VERILATOR) $(subst --top-module kz_soc,--top-module kz_caravel_sim --prefix Vkz_soc,$(subst $(BUILD)/obj_,$(BUILD)/cv_,$(VFLAGS))) \
+	  $(FPU_SRCS) $(RTL_SRCS) rtl/kz_caravel.sv tb/kz_caravel_sim.sv $(TB_SRCS) -o Vkz_soc
+
 # Verification builds
 #   cov:   line + toggle coverage (run, then scripts/coverage.sh)
 #   xrand: undriven / uninitialised state randomised; run with
