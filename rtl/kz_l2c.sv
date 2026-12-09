@@ -13,7 +13,11 @@
 //   * the C channel (ProbeAck, Release) is accepted in every state: a
 //     transaction may wait on C, never the other way round (priority
 //     E > D > C > B > A); probes go into a per-hart queue
-//   * behavioural arrays (SRAMs later)
+//   * data array in a 1R1W SRAM (kz_sram_dp): a Grant reads it in the cycle
+//     it is chosen and the D output takes the data from the SRAM a cycle
+//     later (the D registers hold it while the L1 is not ready); a victim
+//     writeback reads it into a buffer first; a C message with data waits a
+//     cycle when a refill writes; tags and directory in flops
 // Slot: lookup -> [victim: back-invalidate its L1 copies, write it back if
 // dirty] -> [miss: DRAM read, id = slot] -> [Probe owner / sharers] ->
 // Grant / AccessAckData -> [GrantAck with sink = slot] -> free.
@@ -66,7 +70,18 @@ module kz_l2c
   logic [N-1:0]    l_shr   [SETS][WAYS];           // L1s with a B copy
   logic            l_ov    [SETS][WAYS];           // an L1 has T
   logic [NHW-1:0]  l_own   [SETS][WAYS];
-  logic [511:0]    l_data  [SETS][WAYS];
+  // data array: 1R1W SRAM, word = set * WAYS + way
+  logic                dr_re, dw_we;
+  logic [IW+WW-1:0]    dr_a, dw_a;
+  logic [511:0]        dr_q, dw_d;
+  kz_sram_dp #(.DEPTH(SETS * WAYS), .WIDTH(512), .NSLICE(1)) u_data (
+    .clk, .re(dr_re), .raddr(dr_a), .rdata(dr_q), .we(dw_we), .waddr(dw_a), .wdata(dw_d), .wmask(1'b1)
+  );
+  logic [N-1:0]        dd_new, id_new;               // the D / I$ D output was granted last cycle: data = dr_q
+  logic [511:0]        dd_dat [N], id_dat [N];       // its data, held while the L1 is not ready
+  logic                wb_v, wb_ld;                  // victim writeback buffer full / being loaded
+  logic [$clog2(NT)-1:0] wb_slot;                       // its slot
+  logic [511:0]        wb_d;
   logic [WAYS-1:0] l_rr    [SETS];                 // victim pointer (one-hot rotation)
 
   function automatic logic [IW-1:0]   set_of(input line_t l); return l[IW-1:0]; endfunction
@@ -101,8 +116,10 @@ module kz_l2c
 
   for (genvar h = 0; h < N; h++) begin : g_out
     assign dc_b[h] = bq_n[h] != 0 ? bq[h][0] : '0;
-    assign dc_d[h] = dd_q[h];
-    assign ic_d[h] = id_q[h];
+    always_comb begin
+      dc_d[h] = dd_q[h]; dc_d[h].data = dd_new[h] ? dr_q : dd_dat[h];
+      ic_d[h] = id_q[h]; ic_d[h].data = id_new[h] ? dr_q : id_dat[h];
+    end
   end
 
   function automatic logic hit_of(input line_t l, output logic [WW-1:0] w);
@@ -173,7 +190,9 @@ module kz_l2c
     for (int k = N - 1; k >= 0; k--) begin
       int h;
       h = (int'(c_rr) + k) % N;
-      if (dc_c[h].valid && (dc_c[h].op inside {C_PACK, C_PACKD} || !ra_v[h])) begin c_go = 1'b1; c_h = NHW'(h); end
+      if (dc_c[h].valid && (dc_c[h].op inside {C_PACK, C_PACKD} || !ra_v[h]) &&
+          !(dn_rsp.rvalid && dc_c[h].op inside {C_PACKD, C_RELD}))      // (one data write port)
+        begin c_go = 1'b1; c_h = NHW'(h); end
     end
     for (int h = 0; h < N; h++) dc_c_rdy[h] = c_go && int'(c_h) == h;
   end
@@ -182,14 +201,14 @@ module kz_l2c
   always_comb for (int h = 0; h < N; h++) dc_e_rdy[h] = 1'b1;
 
   // ---------------------------------------------------------------- one slot per cycle for: probe issue, grant, memory
-  logic          pi_go, gr_go, mm_go;
-  logic [TW-1:0] pi_t, gr_t, mm_t;
+  logic          pi_go, gr_go, mm_go, vr_go;
+  logic [TW-1:0] pi_t, gr_t, mm_t, vr_t;
   logic [TW-1:0] pi_rr, gr_rr, mm_rr, lk_rr;
   always_comb begin
     int   t;
     logic ok;
     t = 0; ok = 1'b0;
-    pi_go = 1'b0; pi_t = '0; gr_go = 1'b0; gr_t = '0; mm_go = 1'b0; mm_t = '0;
+    pi_go = 1'b0; pi_t = '0; gr_go = 1'b0; gr_t = '0; mm_go = 1'b0; mm_t = '0; vr_go = 1'b0; vr_t = '0;
     for (int k = NT - 1; k >= 0; k--) begin
       t = (int'(pi_rr) + k) % NT;
       if (x_st[t] == S_VISS || x_st[t] == S_PISS) begin
@@ -207,10 +226,38 @@ module kz_l2c
         if (ok) begin gr_go = 1'b1; gr_t = TW'(t); end
       end
     end
+    // the data read port: a victim's read into the writeback buffer goes
+    // before a Grant
     for (int k = NT - 1; k >= 0; k--) begin
       t = (int'(mm_rr) + k) % NT;
-      if (x_st[t] == S_VWB || x_st[t] == S_FREQ) begin mm_go = 1'b1; mm_t = TW'(t); end
+      if (x_st[t] == S_VWB && !wb_v && !wb_ld) begin vr_go = 1'b1; vr_t = TW'(t); end
     end
+    if (vr_go) gr_go = 1'b0;
+    for (int k = NT - 1; k >= 0; k--) begin
+      t = (int'(mm_rr) + k) % NT;
+      if ((x_st[t] == S_VWB && wb_v && wb_slot == TW'(t)) || x_st[t] == S_FREQ) begin mm_go = 1'b1; mm_t = TW'(t); end
+    end
+  end
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      dd_new <= '0; id_new <= '0; wb_v <= 1'b0; wb_ld <= 1'b0; wb_slot <= '0;
+    end else begin
+      for (int h = 0; h < N; h++) begin
+        dd_new[h] <= gr_go && !x_ic[gr_t] && int'(x_h[gr_t]) == h;
+        id_new[h] <= gr_go &&  x_ic[gr_t] && int'(x_h[gr_t]) == h;
+      end
+      wb_ld <= vr_go;
+      if (vr_go) wb_slot <= vr_t;
+      if (wb_ld) wb_v <= 1'b1;
+      if (mm_go && dn_rsp.gnt && x_st[mm_t] == S_VWB) wb_v <= 1'b0;
+    end
+  end
+  always_ff @(posedge clk) begin
+    for (int h = 0; h < N; h++) begin
+      if (dd_new[h]) dd_dat[h] <= dr_q;
+      if (id_new[h]) id_dat[h] <= dr_q;
+    end
+    if (wb_ld) wb_d <= dr_q;
   end
 
   // ---------------------------------------------------------------- memory port
@@ -222,7 +269,7 @@ module kz_l2c
       if (x_st[mm_t] == S_VWB) begin
         dn_req.we    = 1'b1;
         dn_req.addr  = {l_tag[set_of(x_line[mm_t])][x_way[mm_t]], set_of(x_line[mm_t]), 6'd0};
-        dn_req.wdata = l_data[set_of(x_line[mm_t])][x_way[mm_t]];
+        dn_req.wdata = wb_d;
       end else
         dn_req.addr = {x_line[mm_t], 6'd0};
     end
@@ -373,10 +420,10 @@ module kz_l2c
     if (gr_go) begin
       s = set_of(x_line[gr_t]); w = x_way[gr_t];
       if (x_ic[gr_t]) begin
-        id_x[x_h[gr_t]] = '{valid: 1'b1, op: D_ACCD, to_t: 1'b0, source: x_src[gr_t], sink: '0, data: l_data[s][w]};
+        id_x[x_h[gr_t]] = '{valid: 1'b1, op: D_ACCD, to_t: 1'b0, source: x_src[gr_t], sink: '0, data: '0};   // (data: the SRAM, see g_out)
         xs_n[gr_t] = S_FREE; xwr_n[gr_t] = 1'b0;
       end else begin
-        d = '{valid: 1'b1, op: D_GRANTD, to_t: 1'b1, source: x_src[gr_t], sink: SINK_W'(gr_t), data: l_data[s][w]};
+        d = '{valid: 1'b1, op: D_GRANTD, to_t: 1'b1, source: x_src[gr_t], sink: SINK_W'(gr_t), data: '0};
         gw_v = 1'b1; gw_s = s; gw_w = w; gw_shr = l_shr[s][w]; gw_ov = l_ov[s][w]; gw_own = l_own[s][w]; gw_rr = 1'b1;
         unique case (x_op[gr_t])
           A_NTOB: if (l_ov[s][w] || l_shr[s][w] != '0) begin
@@ -452,6 +499,15 @@ module kz_l2c
     end
   end
 
+  // data array ports
+  always_comb begin
+    dr_re = vr_go || gr_go;
+    dr_a  = vr_go ? {set_of(x_line[vr_t]), x_way[vr_t]} : {set_of(x_line[gr_t]), x_way[gr_t]};
+    dw_we = fw_v || (cw_v && cw_dat);
+    dw_a  = fw_v ? {fw_s, fw_w} : {cw_s, cw_w};
+    dw_d  = fw_v ? fw_d : cw_d;
+  end
+
   // ---------------------------------------------------------------- small state
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -483,7 +539,7 @@ module kz_l2c
       end
     end else begin
       if (cw_v) begin
-        if (cw_dat) begin l_data[cw_s][cw_w] <= cw_d; l_dirty[cw_s][cw_w] <= 1'b1; end
+        if (cw_dat) l_dirty[cw_s][cw_w] <= 1'b1;
         l_shr[cw_s][cw_w] <= cw_shr; l_ov[cw_s][cw_w] <= cw_ov;
       end
       if (gw_v) begin
@@ -492,7 +548,7 @@ module kz_l2c
       end
       if (mw_v) l_v[mw_s][mw_w] <= 1'b0;
       if (fw_v) begin
-        l_v[fw_s][fw_w] <= 1'b1; l_tag[fw_s][fw_w] <= tag_of(fw_l); l_data[fw_s][fw_w] <= fw_d;
+        l_v[fw_s][fw_w] <= 1'b1; l_tag[fw_s][fw_w] <= tag_of(fw_l);
         l_dirty[fw_s][fw_w] <= 1'b0; l_shr[fw_s][fw_w] <= '0; l_ov[fw_s][fw_w] <= 1'b0;
       end
     end

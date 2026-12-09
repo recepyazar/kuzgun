@@ -152,8 +152,10 @@ hart's order).
 
 ## Limits
 
-- the L2 arrays are behavioural (not on the SRAM wrappers yet) and the L2
-  has one bank
+- the L2 data array (256 KiB) is a 1R1W SRAM (`kz_sram_dp`), but tags and
+  directory are still flops (several combinational readers per cycle: A
+  lookup, C messages, decide, grant, victim choice), and the L2 has one
+  bank
 - the PLIC has an M and an S context per hart (UART receive and
   transmit interrupts; SMP Linux on two harts with the UART on the PLIC
   boots in lock-step, `sw/linux/kuzgun_smp2_plic.dts`), but only one

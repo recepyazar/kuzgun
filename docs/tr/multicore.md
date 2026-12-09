@@ -152,8 +152,9 @@ sırasını gördü).
 
 ## Sınırlar
 
-- L2 dizileri davranışsal (henüz SRAM sarmalayıcılarında değil) ve L2 tek
-  bankalı
+- L2 veri dizisi (256 KiB) 1R1W bir SRAM (`kz_sram_dp`), ama tag'ler ve
+  dizin hâlâ flop (cycle başına birden çok kombinasyonel okuyucu: A lookup,
+  C mesajları, decide, grant, victim seçimi) ve L2 tek bankalı
 - PLIC'in hart başına bir M ve bir S bağlamı var (UART alma ve gönderme
   kesmeleri; UART'ı PLIC'te olan iki hart'lı SMP Linux lock-step'te boot
   eder, `sw/linux/kuzgun_smp2_plic.dts`), ama şimdilik tek cihaz var
