@@ -101,6 +101,22 @@ iterasyonu 1.21 M cycle'da bitirir (1.65 CoreMark/MHz).  Varsayılan
 simülasyon belleği 256 KiB'tır, bilinen test programları için (runtime'ın
 varsayılan stack'i 128 KiB).
 
+### Yerleşimden önce timing
+
+`syn/asic/caravel_synth.sh [CFG] [periyot ns]` `kz_caravel`'i sentezler
+(Yosys, gecikme hedefi periyot olan ABC, cache'ler flop, SRAM makroları
+liberty timing'leriyle kara kutu) ve OpenROAD'u koşturur: `repair_design
+-buffer_gain` (buffer'lama ve boyutlandırma; henüz yerleşim yok, yani kablo
+gecikmesi yok) ve STA, yollarda hiyerarşik net isimleriyle.  TINY, 16 KiB:
+sentezden sonra 3.0 mm² hücre, buffer'lardan sonra ~3.9 mm² (makrolarla 6.2
+mm²).  25 ns'de en kötü yol 26.1 ns (-1.3 ns, kablosuz ~38 MHz): LSU'nun A
+aşamasındaki adres toplayıcısı (`u_lsu.au`, rs1 + imm) aynı cycle içinde
+D$ okuma isteğini, onun bankasını ve bir store'un yanında yazıp yazmayacağı
+kararını besler, D$ veri bankası flop'larında (`u_dc.g_bank.u_data.mem`) ve
+LSU'nun M aşaması register'larında biter; en kötü 40 uç noktanın hepsi
+orada.  Yerleşim ve yönlendirme kablo gecikmesi ekler, yani çip saati daha
+düşük olacak; sıradaki adım fiziksel akış.
+
 ## Vivado
 
 `syn/vivado/pack.sh` kaynakları `build/kuzgun_vivado.tar.gz` içinde

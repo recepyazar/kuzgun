@@ -99,6 +99,22 @@ build (`make sim-caravel CFG=TINY DEFS=-DKZ_CV_MEM_KB=16`, nightly job
 CoreMark/MHz).  The default simulation memory is 256 KiB, for the usual
 test programs (the runtime's default stack is 128 KiB).
 
+### Timing before placement
+
+`syn/asic/caravel_synth.sh [CFG] [period ns]` synthesises `kz_caravel`
+(Yosys, ABC with the period as delay target, flops for the caches, the
+SRAM macros as black boxes with their liberty timing) and runs OpenROAD:
+`repair_design -buffer_gain` (buffering and sizing, no placement yet, so no
+wire delay) and STA, with the hierarchical net names on the paths.  TINY,
+16 KiB: 3.0 mm² of cells after synthesis, ~3.9 mm² after buffering (6.2
+mm² with the macros).  At 25 ns the worst path is 26.1 ns (-1.3 ns, ~38
+MHz before wires): the LSU's address adder in the A stage (`u_lsu.au`,
+rs1 + imm) feeds, in the same cycle, the D$ read request, its bank choice
+and the decision whether a store rides along, and ends in the D$ data
+bank flops (`u_dc.g_bank.u_data.mem`) and the LSU's M-stage registers; all
+40 worst endpoints are there.  Placement and routing add wire delay, so
+the chip clock will be lower; the next step is the physical flow.
+
 ## Vivado
 
 `syn/vivado/pack.sh` bundles the sources into `build/kuzgun_vivado.tar.gz`;
