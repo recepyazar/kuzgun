@@ -84,8 +84,22 @@ programı Wishbone ile kopyalar, sonra run'ı kurar), UART TX pinini konsola
 çözer ve RX pinini `+uart-rx`'ten sürer.  TINY'de ISA testleri (82 OK,
 kalanı A / S modu ister), CoreMark, Dhrystone ve diğer benchmark'lar Spike
 ile lock-step'te koşar; bir UART yankı testi girdisini RX pini ve kesmesiyle
-alır.  Simülasyon belleği 256 KiB (`KZ_CV_MEM_KB`; bare-metal runtime stack'i
-programın 128 KiB ötesine koyar); çipteki boyut SRAM makrolarıyla gelir.
+alır.
+
+Program belleği PDK'nın OpenRAM makrosundan,
+`sky130_sram_2kbyte_1rw1r_32x512_8` (512 x 32 bit, 0.28 mm²), 64 bitlik word
+başına yan yana iki tane ile kurulur (`rtl/sim/` makronun portları ve
+zamanlamasıyla bir Verilator modeli tutar: girişler saat kenarında
+kaydedilir, veri yalnızca sonraki cycle'da geçerlidir).  Çip 16 KiB alır,
+sekiz makro (~10 mm²'lik kullanıcı alanının ~2.3 mm²'si); cache'ler flop
+kalır, çünkü 16 satırlık dizileri hiçbir makroya uymaz.  Çip programları
+`-Os`, sıkıştırılmış bölümler (`sw/common/chip.ld`) ve 2 KiB stack
+(`STKSHIFT=11`) ile derlenir: CoreMark (11.2 KiB), median, multiply, towers
+ve vvadd sığar ve 16 KiB'lık derlemede lock-step'te geçer (`make sim-caravel
+CFG=TINY DEFS=-DKZ_CV_MEM_KB=16`, nightly işi `caravel`); CoreMark iki
+iterasyonu 1.21 M cycle'da bitirir (1.65 CoreMark/MHz).  Varsayılan
+simülasyon belleği 256 KiB'tır, bilinen test programları için (runtime'ın
+varsayılan stack'i 128 KiB).
 
 ## Vivado
 
