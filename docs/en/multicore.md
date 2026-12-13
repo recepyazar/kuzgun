@@ -161,6 +161,10 @@ hart's order and were accepted by the shared-memory check).  The busybox
 self-test and the user-space tests (`utest`) pass on two CPUs as well
 (144 M cycles).
 
+The busybox self-test and `utest` pass on four harts in lock-step as well
+(167 M commits).  Eight harts (`NUM_HARTS=8`) run the directed tests, the
+coherence stress and the shared-data kernels in lock-step.
+
 On four harts the kernel brings up all CPUs at 39 M cycles (`smp: Brought
 up 1 node, 4 CPUs`), reaches user space at 61 M and powers off at 85 M
 cycles (`sw/linux/kuzgun_smp4.dts`), in lock-step as well: 72.7 M commits
@@ -169,10 +173,9 @@ hart's order).
 
 ## Limits
 
-- the L2 data array (256 KiB) is a 1R1W SRAM (`kz_sram_dp`), but tags and
-  directory are still flops (several combinational readers per cycle: A
-  lookup, C messages, decide, grant, victim choice), and the L2 has one
-  bank
+- the L2 data array (256 KiB) and the tags are 1R1W SRAMs (`kz_sram_dp`);
+  the valid bits and the small directory state (dirty, sharers, owner) are
+  flops; the L2 has one bank
 - the PLIC has an M and an S context per hart (UART receive and
   transmit interrupts; SMP Linux on two harts with the UART on the PLIC
   boots in lock-step, `sw/linux/kuzgun_smp2_plic.dts`), but only one

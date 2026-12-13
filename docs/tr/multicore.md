@@ -161,6 +161,10 @@ commit'i Spike ile aynıdır (300 load / atomik diğer hart'ın sırasını gör
 paylaşımlı bellek kontrolünce kabul edildi).  busybox self-test'i ve kullanıcı
 alanı testleri (`utest`) de iki CPU'da geçer (144 M cycle).
 
+busybox self-test'i ve `utest` dört hart'ta da lock-step'te geçer (167 M
+commit).  Sekiz hart (`NUM_HARTS=8`) directed testleri, coherence stresini
+ve paylaşımlı veri çekirdeklerini lock-step'te koşar.
+
 Dört hart'ta kernel bütün CPU'ları 39 M cycle'da açar (`smp: Brought up 1
 node, 4 CPUs`), kullanıcı alanına 61 M'de varır ve 85 M cycle'da kapanır
 (`sw/linux/kuzgun_smp4.dts`); bu da lock-step'te: dört hart'ın 72.7 M
@@ -169,9 +173,9 @@ sırasını gördü).
 
 ## Sınırlar
 
-- L2 veri dizisi (256 KiB) 1R1W bir SRAM (`kz_sram_dp`), ama tag'ler ve
-  dizin hâlâ flop (cycle başına birden çok kombinasyonel okuyucu: A lookup,
-  C mesajları, decide, grant, victim seçimi) ve L2 tek bankalı
+- L2 veri dizisi (256 KiB) ve tag'ler 1R1W SRAM (`kz_sram_dp`); valid
+  bitleri ve küçük dizin durumu (dirty, paylaşanlar, sahip) flop; L2 tek
+  bankalı
 - PLIC'in hart başına bir M ve bir S bağlamı var (UART alma ve gönderme
   kesmeleri; UART'ı PLIC'te olan iki hart'lı SMP Linux lock-step'te boot
   eder, `sw/linux/kuzgun_smp2_plic.dts`), ama şimdilik tek cihaz var

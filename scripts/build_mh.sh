@@ -8,7 +8,7 @@ OUT=${1:?out dir}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$OUT"
 for s in "$HERE"/sw/mh/*.S; do
-  for n in 1 2 4; do
+  for n in 1 2 4 8; do
     clang --target=riscv64-unknown-elf -march=rv64gc -mabi=lp64d -mcmodel=medany -mno-relax -static \
       -nostdlib -nostartfiles -fuse-ld=lld -Wno-unused-command-line-argument -DNHARTS=$n \
       -T"$HERE"/sw/arch_test/link.ld "$s" -o "$OUT/$(basename "$s" .S)_h$n"
