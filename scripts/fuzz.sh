@@ -28,11 +28,11 @@ one() {
   done
   local s="$OUT/tmp/f$seed.S" e="$OUT/tmp/f$seed"
   python3 "$HERE/scripts/fuzz_gen.py" "$seed" "$s" "${NOPS:-3000}" || { echo "GENFAIL seed=$seed" >> "$OUT/results.txt"; return; }
-  clang --target=riscv64-unknown-elf -march=rv64gc_zba_zbb_zbs -mabi=lp64d -mcmodel=medany -mno-relax \
+  clang --target=riscv64-unknown-elf -march=${MARCH:-rv64gc_zba_zbb_zbs} -mabi=lp64d -mcmodel=medany -mno-relax \
     -static -nostdlib -nostartfiles -fuse-ld=lld -Wno-unused-command-line-argument \
     -T"$HERE/sw/arch_test/link.ld" "$s" -o "$e" 2> "$e.cc.log" || { echo "CCFAIL seed=$seed" >> "$OUT/results.txt"; return; }
   local res rc
-  res=$(timeout 900 "$SIM" +elf="$e" +quiet +uart-quiet +cosim +max-cycles=${MAXCYC:-5000000} $args 2>&1); rc=$?
+  res=$(timeout 900 "$SIM" +elf="$e" +quiet +uart-quiet +cosim +watchdog=200000 +max-cycles=${MAXCYC:-5000000} $args 2>&1); rc=$?
   local hdr; hdr=$(head -1 "$s" | cut -c3-)
   if [[ $res == *"matched Spike"* && $res == *TIMEOUT* ]]; then
     # identical to Spike up to the cycle limit: e.g. a timer period shorter
@@ -48,9 +48,9 @@ one() {
     echo "PASS seed=$seed [$hdr] $args :: $(grep -o '[0-9]* commits, [0-9]* traps ([0-9]* interrupts)' <<< "$res")" >> "$OUT/results.txt"
     rm -f "$s" "$e" "$e.cc.log"
   else
-    echo "FAIL seed=$seed [$hdr] $args :: rc=$rc $(grep -m1 -E '\[cosim\] MISMATCH|TIMEOUT|FAIL' <<< "$res" | cut -c1-240)" >> "$OUT/results.txt"
+    echo "FAIL seed=$seed [$hdr] $args :: rc=$rc $(grep -m1 -E 'DEADLOCK|\[cosim\] MISMATCH|TIMEOUT|FAIL' <<< "$res" | cut -c1-240)" >> "$OUT/results.txt"
     mv "$s" "$e" "$OUT/fail/"; echo "$res" > "$OUT/fail/f$seed.log"
-    echo "$SIM +elf=$OUT/fail/f$seed +quiet +uart-quiet +cosim +max-cycles=${MAXCYC:-5000000} $args" > "$OUT/fail/f$seed.cmd"
+    echo "$SIM +elf=$OUT/fail/f$seed +quiet +uart-quiet +cosim +watchdog=200000 +max-cycles=${MAXCYC:-5000000} $args" > "$OUT/fail/f$seed.cmd"
   fi
 }
 export -f one; export HERE SIM OUT NOPS MAXCYC

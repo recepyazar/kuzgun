@@ -10,7 +10,10 @@ runs:
     - name: Host packages
       shell: bash
       run: |
-        sudo apt-get update -qq
+        # (a third-party repository of the runner image may be unreachable or
+        # unsigned: do not let it stop the job; the image's own lists stay)
+        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+        sudo apt-get update -qq || echo "apt-get update failed, using the image's package lists"
         sudo apt-get install -y -qq --no-install-recommends \
           autoconf bison flex help2man libfl-dev zlib1g-dev ccache perl \
           device-tree-compiler clang lld llvm bc libelf-dev libssl-dev bzip2 xz-utils

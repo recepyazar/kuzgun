@@ -27,7 +27,14 @@ while read -r cfg defs; do
   # cycles, the longest directed test ~330k; a test that uses a disabled
   # extension loops on illegal-instruction traps (identical on Spike) and
   # must reach the limit long before the wall-clock timeout (else: HUNG)
+  # without C every prebuilt test program (all built with C) only loops on
+  # illegal-instruction traps up to its cycle limit: the ISA suite checks that
+  # Spike agrees, the rest is skipped, and the fuzz programs are built
+  # without C so that they run
+  nc=0; march=rv64gc_zba_zbb_zbs
+  case " $defs " in *" -DKZ_HAS_C=0 "*) nc=1; march=rv64g_zba_zbb_zbs ;; esac
   for d in build/isa build/isa_imac build/arch/elf build/bench_cs build/directed; do
+    [ "$nc" = 1 ] && [ "$d" != build/isa ] && continue
     [ -d "$d" ] || continue
     case $d in
       */bench_cs) mc=20000000 tmo=1500 ;;
@@ -43,12 +50,12 @@ while read -r cfg defs; do
   fi
   tag=$(printf '%s %s' "$cfg" "$defs" | md5sum | cut -c1-8)
   rm -rf "build/fuzz_m_$tag"
-  echo "  $(OUT=build/fuzz_m_$tag JOBS=3 scripts/fuzz.sh "$S" "${FUZZ:-60}" "${FUZZ_SEED:-30000}" | tail -1)" >> "$LOG"
+  echo "  $(MARCH=$march OUT=build/fuzz_m_$tag JOBS=3 scripts/fuzz.sh "$S" "${FUZZ:-60}" "${FUZZ_SEED:-30000}" | tail -1)" >> "$LOG"
   grep ^FAIL "build/fuzz_m_$tag/results.txt" 2>/dev/null | head -5 | cut -c1-300 | sed 's/^/      /' >> "$LOG"
   if [ -n "${KEEP_FAILS:-}" ] && ls "build/fuzz_m_$tag/fail/"* >/dev/null 2>&1; then
     mkdir -p "$KEEP_FAILS/fuzz_m_$tag" && cp "build/fuzz_m_$tag/fail/"* "$KEEP_FAILS/fuzz_m_$tag/"
   fi
-  echo "  coremark: $("$S" +elf=build/bench/coremark.riscv +uart-quiet 2>&1 | grep -oE 'IPC=[0-9.]+|accuracy=[0-9.]+%' | tr '\n' ' ')" >> "$LOG"
+  [ "$nc" = 1 ] || echo "  coremark: $("$S" +elf=build/bench/coremark.riscv +uart-quiet +max-cycles=20000000 2>&1 | grep -oE 'IPC=[0-9.]+|accuracy=[0-9.]+%' | tr '\n' ' ')" >> "$LOG"
 done < build/.cfg_matrix.lst
 grep -c "MISMATCH=[1-9]" "$LOG" | sed 's/^/configurations with mismatches: /' >> "$LOG"
 cat "$LOG"

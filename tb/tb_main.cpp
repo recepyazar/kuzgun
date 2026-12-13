@@ -187,8 +187,14 @@ extern "C" void kz_uart_putc(char c) {
   uart_bol = (c == '\n');
 }
 
+// +watchdog=N: a hart that has not finished and has neither committed nor
+// trapped for N cycles ends the run as a failure (a deadlock would otherwise
+// only show up as a cycle-limit TIMEOUT)
+static uint64_t g_watchdog = 0;
+static uint64_t g_last_act[64];
 extern "C" void kz_trace_commit(int hart, long long pc, int insn, int rvc, int rd_en, int rd_fp, int rd,
                                 long long wdata, int priv) {
+  if (hart >= 0 && hart < 64) g_last_act[hart] = g_cyc;
   if (cosim_on && finish_code < 0 &&
       !cosim_commit(hart, (uint64_t)pc, (uint32_t)insn, rvc, rd_en, rd_fp, rd, (uint64_t)wdata, priv))
     finish_code = 99;
@@ -216,6 +222,7 @@ extern "C" void kz_trace_store(int hart, long long addr, long long data, char ma
     finish_code = 99;
 }
 extern "C" void kz_trace_trap(int hart, long long epc, int cause, int irq, long long tval) {
+  if (hart >= 0 && hart < 64) g_last_act[hart] = g_cyc;
   if (cosim_on && finish_code < 0 && !cosim_trap(hart, (uint64_t)epc, cause, irq, (uint64_t)tval))
     finish_code = 99;
   if (!trace_fp) return;
@@ -293,6 +300,7 @@ int main(int argc, char **argv) {
     else if (a.rfind("+cosim-isa=", 0) == 0) cosim_isa = argv[i] + 11;
     else if (a.rfind("+cov=", 0) == 0) cov_path = argv[i] + 5;
     else if (a.rfind("+progress=", 0) == 0) progress = strtoull(argv[i] + 10, nullptr, 0);
+    else if (a.rfind("+watchdog=", 0) == 0) g_watchdog = strtoull(argv[i] + 10, nullptr, 0);
   }
   if (uart_rx) fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
   if (!elf && !elf_harts.empty()) elf = elf_harts[0];
@@ -354,6 +362,14 @@ int main(int argc, char **argv) {
       if (v & 1) { rc = (int)(v >> 1); break; }
     }
     top->clk = 0; top->eval();
+    if (finish_code >= 0) { rc = finish_code; break; }
+    if (g_watchdog && (cyc & 0xffff) == 0)
+      for (int h = 0; h < g_nharts && h < 64; h++)
+        if (!(h < (int)g_hart_done.size() && g_hart_done[h]) && cyc - g_last_act[h] > g_watchdog) {
+          fprintf(stderr, "[kuzgun] DEADLOCK: hart %d made no commit for %llu cycles (cycle %llu)\n", h,
+                  (unsigned long long)(cyc - g_last_act[h]), (unsigned long long)cyc);
+          finish_code = 98;
+        }
     if (finish_code >= 0) { rc = finish_code; break; }
     if (progress && (cyc % progress) == 0 && cyc)
       fprintf(stderr, "[kuzgun] %llu Mcycles, instret=%llu\n", (unsigned long long)(cyc / 1000000),

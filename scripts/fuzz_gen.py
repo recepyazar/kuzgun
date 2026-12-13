@@ -278,13 +278,16 @@ mtrap:
   csrr  t6, mcause
   bltz  t6, m_irq
   csrr  t6, mepc                  # skip the trapping instruction (identity mapped)
+  csrr  t5, misa
+  andi  t5, t5, 4                 # no C: every instruction is 4 bytes (mepc[1] is not writable)
+  beqz  t5, 5f
   lhu   t5, 0(t6)
   andi  t5, t5, 3
-  addi  t6, t6, 2
   addi  t5, t5, -3
-  bnez  t5, 4f
-  addi  t6, t6, 2
-4:csrw  mepc, t6
+  bnez  t5, 6f                    # compressed: 2 bytes
+5:addi  t6, t6, 2
+6:addi  t6, t6, 2
+  csrw  mepc, t6
   mret
 m_irq:{mirq}
   mret

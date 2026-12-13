@@ -32,17 +32,22 @@ one() {
     elfs+=" +elf-hart=$e"
   done
   local res rc
-  res=$(timeout 1800 "$SIM" $elfs +quiet +uart-quiet +cosim +max-cycles=${MAXCYC:-8000000} $args 2>&1); rc=$?
+  res=$(timeout ${TMO:-1800} "$SIM" $elfs +quiet +uart-quiet +cosim +watchdog=200000 +max-cycles=${MAXCYC:-8000000} +progress=1000000 $args 2>&1); rc=$?
   if [[ $rc == 0 && $res != *MISMATCH* ]]; then
     echo "PASS seed=$seed $args :: $(grep -c 'lock-step:' <<< "$res") harts" >> "$OUT/results.txt"
     rm -f "$OUT"/tmp/f${seed}_*
   elif [[ $res == *TIMEOUT* && $res != *MISMATCH* ]]; then
     echo "SLOW seed=$seed $args" >> "$OUT/results.txt"
     rm -f "$OUT"/tmp/f${seed}_*
+  elif [[ $rc == 124 ]] && [[ $res != *MISMATCH* ]] && grep -q 'Mcycles' <<< "$res"; then
+    # wall-clock limit while still advancing (interrupt-heavy programs with
+    # several Spike harts are slow): not a hang
+    echo "SLOW seed=$seed $args :: wall-clock, $(grep -c 'Mcycles' <<< "$res") Mcycles" >> "$OUT/results.txt"
+    rm -f "$OUT"/tmp/f${seed}_*
   elif [[ $rc == 124 ]]; then
     echo "HUNG seed=$seed $args" >> "$OUT/results.txt"; mv "$OUT"/tmp/f${seed}_* "$OUT/fail/" 2>/dev/null
   else
-    echo "FAIL seed=$seed $args :: $(grep -m1 -E 'MISMATCH|FAIL|Error' <<< "$res" | cut -c1-200)" >> "$OUT/results.txt"
+    echo "FAIL seed=$seed $args :: $(grep -m1 -E 'DEADLOCK|MISMATCH|FAIL|Error' <<< "$res" | cut -c1-200)" >> "$OUT/results.txt"
     mv "$OUT"/tmp/f${seed}_* "$OUT/fail/" 2>/dev/null
   fi
 }
