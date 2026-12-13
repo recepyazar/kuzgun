@@ -49,7 +49,7 @@ module kz_caravel
   input  logic         user_clock2,
   output logic [2:0]   user_irq
 );
-  localparam int MW  = $clog2(MEM_KB * 1024 / 8);     // SRAM word address bits
+  localparam int MW  = $clog2(MEM_KB * 1024 / 8);     // SRAM word address bits (MEM_KB: a multiple of 4)
   localparam logic [63:0] MEM_BASE = 64'h8000_0000;
   logic clk, rst_n;
   assign clk   = wb_clk_i;
@@ -94,9 +94,38 @@ module kz_caravel
   logic [MW-1:0] m_addr;
   logic [63:0]   m_wdata, m_rdata;
   logic [7:0]    m_wmask;
-  kz_sram_sp #(.DEPTH(1 << MW), .WIDTH(64), .NSLICE(8)) u_mem (
-    .clk, .en(m_en), .we(m_we), .addr(m_addr), .wdata(m_wdata), .wmask(m_wmask), .rdata(m_rdata)
-  );
+  // MEM_KB / 4 pairs of sky130_sram_2kbyte_1rw1r_32x512_8 macros (512 x 32
+  // bits each): a pair holds 512 64-bit words, low and high half; the word
+  // address picks the pair (upper bits) and the row (lower 9 bits).  Only
+  // port 0 is used.  The macro's output is valid in the cycle after the read
+  // only, which is when the controller takes it.
+  localparam int NP  = MEM_KB / 4;
+  localparam int PW  = (NP > 1) ? $clog2(NP) : 1;
+  logic [31:0] mp_lo [NP], mp_hi [NP];
+  logic [PW-1:0] m_pair_q;                     // pair of last cycle's read
+  for (genvar p = 0; p < NP; p++) begin : g_mem
+    logic sel;
+    assign sel = m_en && (NP == 1 || int'(m_addr[MW-1:9]) == p);
+    sky130_sram_2kbyte_1rw1r_32x512_8 u_lo (
+`ifdef USE_POWER_PINS
+      .vccd1, .vssd1,
+`endif
+      .clk0(clk), .csb0(!sel), .web0(!m_we), .wmask0(m_wmask[3:0]), .addr0(m_addr[8:0]),
+      .din0(m_wdata[31:0]), .dout0(mp_lo[p]), .clk1(clk), .csb1(1'b1), .addr1('0), .dout1()
+    );
+    sky130_sram_2kbyte_1rw1r_32x512_8 u_hi (
+`ifdef USE_POWER_PINS
+      .vccd1, .vssd1,
+`endif
+      .clk0(clk), .csb0(!sel), .web0(!m_we), .wmask0(m_wmask[7:4]), .addr0(m_addr[8:0]),
+      .din0(m_wdata[63:32]), .dout0(mp_hi[p]), .clk1(clk), .csb1(1'b1), .addr1('0), .dout1()
+    );
+  end
+  always_ff @(posedge clk) if (m_en) m_pair_q <= (NP > 1) ? PW'(m_addr[MW-1:9]) : '0;
+  always_comb begin
+    m_rdata = '0;
+    for (int p = 0; p < NP; p++) if (PW'(p) == m_pair_q) m_rdata = {mp_hi[p], mp_lo[p]};
+  end
   logic [63:0] boot [8];                 // boot RAM: the line at 0x1000
 
   // Wishbone request decode

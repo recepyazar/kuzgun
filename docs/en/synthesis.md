@@ -83,9 +83,21 @@ Wishbone, then sets run), decodes the UART TX pin into the console and
 drives the RX pin from `+uart-rx`.  On TINY the ISA tests (82 OK, the rest
 need A / S mode), CoreMark, Dhrystone and the other benchmarks run in
 lock-step with Spike, and a UART echo test takes its input on the RX pin
-and interrupt.  The simulation memory is 256 KiB (`KZ_CV_MEM_KB`; the
-bare-metal runtime puts the stack 128 KiB past the program); the chip's
-size comes with the SRAM macros.
+and interrupt.
+
+The program memory is built from the PDK's OpenRAM macro
+`sky130_sram_2kbyte_1rw1r_32x512_8` (512 x 32 bits, 0.28 mm²), two side by
+side per 64-bit word (`rtl/sim/` holds a Verilator model with the macro's
+ports and timing: inputs registered at the clock edge, data valid in the
+next cycle only).  The chip gets 16 KiB, eight macros (~2.3 mm² of the
+~10 mm² user area); the caches stay flops, since their 16-row arrays fit no
+macro.  Programs for it are built with `-Os`, packed sections
+(`sw/common/chip.ld`) and a 2 KiB stack (`STKSHIFT=11`): CoreMark (11.2 KiB),
+median, multiply, towers and vvadd fit and pass in lock-step on the 16 KiB
+build (`make sim-caravel CFG=TINY DEFS=-DKZ_CV_MEM_KB=16`, nightly job
+`caravel`); CoreMark takes 1.21 M cycles for two iterations (1.65
+CoreMark/MHz).  The default simulation memory is 256 KiB, for the usual
+test programs (the runtime's default stack is 128 KiB).
 
 ## Vivado
 

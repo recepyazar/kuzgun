@@ -22,6 +22,10 @@ mkdir -p build/bench_cs
 for b in build/bench/*.riscv; do
   [ "$(basename "$b")" = mm.riscv ] || ln -sf "../bench/$(basename "$b")" build/bench_cs/
 done
+# Caravel chip: the benchmarks that fit its 16 KiB (-Os, packed sections, 2 KiB stack)
+MARCH=rv64imc OPT=-Os CM_OPT=-Os STKSHIFT=11 LDS=chip.ld CM_ITER=2 CM_FLAGS=-DHAS_FLOAT=0 \
+  BENCHES="median multiply towers vvadd" scripts/build_bench.sh "$SRC/riscv-tests" build/bench_chip "$SRC/coremark" \
+  > build/bench_chip.build.log 2>&1
 scripts/build_membench.sh build/membench > build/membench.build.log 2>&1
 scripts/build_directed.sh build/directed > build/directed.build.log 2>&1
 # multicore: multi-hart tests (1 / 2 / 4 harts) and per-hart program copies

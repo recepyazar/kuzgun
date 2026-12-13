@@ -25,7 +25,8 @@ run() {
 }
 NA_LIST=$(dirname "$(realpath "$0")")/na_tests.txt
 export -f run; export SIM MAXCYC TMO EXTRA NA_LIST
-ls "$DIR"/$PAT | grep -v '/\.' | xargs -P "${JOBS:-2}" -I{} bash -c 'run {}' | sort > /tmp/lockstep.$$
+# (build logs next to the programs: .err / .log / .cmd / .S are not tests)
+ls "$DIR"/$PAT | grep -v '/\.' | grep -vE '\.(err|log|cmd|S|ld|txt)$' | xargs -P "${JOBS:-2}" -I{} bash -c 'run {}' | sort > /tmp/lockstep.$$
 cat /tmp/lockstep.$$
 echo "OK=$(grep -c ' OK ' /tmp/lockstep.$$) TESTFAIL=$(grep -c ' TESTFAIL ' /tmp/lockstep.$$) MISMATCH=$(grep -c ' MISMATCH ' /tmp/lockstep.$$) HUNG=$(grep -c ' HUNG ' /tmp/lockstep.$$) N/A=$(grep -c ' N/A ' /tmp/lockstep.$$)"
 rm -f /tmp/lockstep.$$

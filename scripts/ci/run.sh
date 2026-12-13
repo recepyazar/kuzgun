@@ -120,6 +120,16 @@ case $JOB in
     done < "$OUTD/matrix.log"
     [ $fail = 0 ] && good "all configurations lock-step clean"
     ;;
+  # Caravel chip top (TINY, 16 KiB of SRAM macros): the chip benchmark set
+  # (-Os, packed, 2 KiB stack) must pass; the ISA suite must agree with
+  # Spike (TINY has no A / S mode: those tests fail on both)
+  caravel)
+    S=$(make -s cvpath CFG=TINY DEFS=-DKZ_CV_MEM_KB=16)
+    MAXCYC=20000000 TMO=1200 ls_dir "$S" bench_chip build/bench_chip
+    MAXCYC=2000000 scripts/lockstep_all.sh "$S" build/isa_imac > "$OUTD/isa_imac.log" 2>&1
+    r=$(tail -1 "$OUTD/isa_imac.log")
+    [[ $r == *"MISMATCH=0 HUNG=0"* ]] && good "caravel isa_imac (lock-step): $r" || bad "caravel isa_imac: $r"
+    ;;
   linux-boot)
     S=$(sim 2W)
     timeout 20000 "$S" +elf="$FW" +dtb=sw/linux/kuzgun.dtb +cosim +max-cycles=400000000 > "$OUTD/boot.log" 2>&1

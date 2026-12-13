@@ -129,8 +129,11 @@ _start:
 #endif
   # (KZ_MH: every hart runs its own copy of the program, see syscalls.c)
 
-  # give each core 128KB of stack + TLS
+  # give each core 128KB of stack + TLS (-DSTKSHIFT=n: 2^n bytes, e.g. 11 for
+  # the 16 KiB memory of the Caravel chip)
+#ifndef STKSHIFT
 #define STKSHIFT 17
+#endif
   add sp, a0, 1
   sll sp, sp, STKSHIFT
   add sp, sp, tp

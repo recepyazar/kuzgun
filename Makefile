@@ -76,10 +76,10 @@ CV := $(BUILD)/cv_$(CFG_TAG)/Vkz_soc
 cvpath:
 	@echo $(CV)
 sim-caravel: $(CV)
-$(CV): $(RTL_SRCS) $(FPU_SRCS) rtl/kz_caravel.sv tb/kz_caravel_sim.sv tb/tb_main.cpp tb/cosim_spike.cc tb/cosim_spike.h
+$(CV): $(RTL_SRCS) $(FPU_SRCS) rtl/sim/sky130_sram_2kbyte_1rw1r_32x512_8.sv rtl/kz_caravel.sv tb/kz_caravel_sim.sv tb/tb_main.cpp tb/cosim_spike.cc tb/cosim_spike.h
 	@mkdir -p $(BUILD)
 	$(VERILATOR) $(subst --top-module kz_soc,--top-module kz_caravel_sim --prefix Vkz_soc,$(subst $(BUILD)/obj_,$(BUILD)/cv_,$(VFLAGS))) \
-	  $(FPU_SRCS) $(RTL_SRCS) rtl/kz_caravel.sv tb/kz_caravel_sim.sv $(TB_SRCS) -o Vkz_soc
+	  $(FPU_SRCS) $(RTL_SRCS) rtl/sim/sky130_sram_2kbyte_1rw1r_32x512_8.sv rtl/kz_caravel.sv tb/kz_caravel_sim.sv $(TB_SRCS) -o Vkz_soc
 
 # Verification builds
 #   cov:   line + toggle coverage (run, then scripts/coverage.sh)
