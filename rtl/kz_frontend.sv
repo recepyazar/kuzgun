@@ -317,6 +317,12 @@ module kz_frontend
     int pos;
     fetch_entry_t lp [FETCH_SLOTS];
     logic stop;
+    // (loop temporaries declared and defaulted here: declared in the loop
+    // body and assigned on some paths only, synthesis kept their old value
+    // through a combinational loop)
+    fetch_entry_t e;
+    logic [31:0] r32;
+    e = '0; r32 = '0;
     blk = fpc & ~64'(FETCH_BYTES - 1);
     for (int k = 0; k < FETCH_SLOTS; k++) h[k] = fblk[16*k +: 16];
     for (int k = 0; k < FETCH_SLOTS; k++) lp[k] = '0;
@@ -347,9 +353,7 @@ module kz_frontend
       tg = tk ? b_tgt : s_tgt[k];
       if (!stop && pos == k) begin
         if (h[k][1:0] != 2'b11 || k < FETCH_SLOTS - 1) begin
-          fetch_entry_t e;
-          logic [31:0] r32;
-          // (a temporary: Verilator 5.028 sign-extends a ternary of 16-bit
+          // (r32: a temporary: Verilator 5.028 sign-extends a ternary of 16-bit
           // concatenations when it is shifted into a wide struct)
           r32 = {h[(k+1) % FETCH_SLOTS], h[k]};
           if (h[k][1:0] != 2'b11) r32[31:16] = '0;

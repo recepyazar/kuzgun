@@ -55,6 +55,8 @@ module kz_decoder
   assign rm_ok  = (f3 != 3'b101) && (f3 != 3'b110);
 
   always_comb begin
+    logic op32, is_d;
+    op32 = 1'b0; is_d = 1'b0;         // (defaults: no synthesis loop through them)
     uop = '0;
     uop.pc    = pc;
     uop.instr = instr;
@@ -169,7 +171,6 @@ module kz_decoder
         endcase
       end
       7'b0110011, 7'b0111011: begin // OP / OP-32 (+ M, Zba, Zbb, Zbs)
-        logic op32;
         op32 = opc[3];
         uop.rs1_en = 1'b1; uop.rs2_en = 1'b1; uop.rd_en = (rd != 0);
         uop.word = op32;
@@ -375,7 +376,6 @@ module kz_decoder
     if (is_fp && fs_off) illegal = 1'b1;
     // extensions that are not built or are disabled in misa
     if (!illegal) begin
-      logic is_d;
       is_d = is_fp && (uop.fp_srcfmt == FMT_D || uop.fp_dstfmt == FMT_D ||
                        (uop.fu == FU_MEM && uop.msize == 2'd3));
       if ((uop.fu == FU_MUL || uop.fu == FU_DIV) && !ext_en.m) illegal = 1'b1;

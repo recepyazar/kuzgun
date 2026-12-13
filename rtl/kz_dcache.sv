@@ -519,13 +519,14 @@ module kz_dcache
   // array port drive
   always_comb begin
     logic [2:0] sb;
+    logic [MW-1:0] m;
+    logic [WW-1:0] w;
     sb = st.addr[5:3];
+    m = '0; w = '0;                   // (defaults: no synthesis loop through them)
     a_en = 1'b0; a_we = 1'b0; a_twe = 1'b0; a_dat = 1'b0; a_set = '0; a_wway = '0; a_wtag = '0;
     for (int b = 0; b < NBK; b++) begin bk_en[b] = 1'b0; bk_we[b] = 1'b0; bk_wd[b] = '0; bk_wm[b] = '0; bk_set[b] = '0; end
     unique case (op)
       O_IN2, O_IN: begin   // write the filled line (O_IN2: into the victim read out last cycle)
-        logic [MW-1:0] m;
-        logic [WW-1:0] w;
         m = (op == O_IN2) ? r_m : in_m;
         w = (op == O_IN2) ? r_way : in_way;
         a_en = 1'b1; a_we = 1'b1; a_twe = 1'b1;

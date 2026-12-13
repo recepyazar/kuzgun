@@ -557,6 +557,7 @@ module kz_core
     rob_uop_t h0;
     logic stop, cf_seen;
     h0 = hd[0].uop;
+    stop = 1'b0; cf_seen = 1'b0;      // (defaults: no synthesis loop through them)
 
     for (int i = 0; i < COMMIT_W; i++) cvec[i] = 1'b0;
     flush = 1'b0; fe_redirect = '0;
